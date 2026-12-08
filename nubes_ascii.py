@@ -77,8 +77,8 @@ def ground_top(noise, cols, zoom, map_rows):
 SKY_TOP, SKY_BOT = np.array([14, 62, 128]), np.array([120, 180, 230])  # degradado del cielo
 SHADOW = np.array([90, 100, 125])  # gris azulado de la base de la nube
 # letras extra, después de RAMP en el atlas: estrellas y suelo (pasto, pasto con tierra, tierra)
-STARS, GROUND = ".+*", "^#%"
-EXTRA = STARS + GROUND
+STARS, GROUND, STORM = ".+*", "^#%", "/\\"  # tormenta: lluvia "/", rayo "/" y "\\"
+EXTRA = STARS + GROUND + STORM
 STAR = (255, 244, 200)
 GROUND_FG = ((130, 210, 90), (80, 150, 60), (140, 105, 70))
 GROUND_BG = ((45, 100, 45), (40, 80, 40), (80, 58, 40))  # el suelo tapa el cielo
@@ -121,7 +121,7 @@ def _vec3(c):
 # nivel de nube de su letra (y de las letras de arriba y abajo, para la sombra).
 SHADER = f"""
 struct U {{ ox: i32, oy: i32, fx: f32, fy: f32, cw: f32, ch: f32, zoom: f32, cover: f32,
-           m: f32, map_rows: f32, octaves: i32, pad: i32 }};
+           m: f32, map_rows: f32, octaves: i32, time: f32 }};
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var table: texture_2d<f32>;  // 257x257 valores del ruido
 @group(0) @binding(2) var atlas: texture_2d<f32>;  // las letras, una al lado de la otra
@@ -130,6 +130,8 @@ const CELL: f32 = {CELL};
 const N: i32 = {len(RAMP) - 1};
 const NR: i32 = {len(RAMP)};
 const NS: u32 = {len(STARS)}u;
+const SLASH: i32 = {len(RAMP) + len(STARS) + len(GROUND)};  // "/" (lluvia y rayo); SLASH + 1 = "\\"
+const STORM_SCALE: f32 = 0.08;  // zonas de tormenta de ~4 pantallas
 
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {{
     let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));  // un triángulo que cubre todo
@@ -161,6 +163,21 @@ fn ground_top(col: i32) -> f32 {{
     return floor(u.map_rows * (1.0 - 0.002 - 0.003 * clamp((g - 0.25) / 0.5, 0.0, 1.0)));
 }}
 
+fn hash(a: i32, b: i32) -> u32 {{
+    return ((bitcast<u32>(a) * 73856093u) ^ (bitcast<u32>(b) * 19349663u)) * 2654435761u & 0xFFFFFFu;
+}}
+
+// coordenadas del ruido de las zonas de tormenta (fijas en el mapa)
+fn storm_xy(col: i32, row: i32) -> vec2<f32> {{
+    return vec2<f32>(f32(col) * u.zoom * CELL, f32(row) * u.zoom * 0.09) * STORM_SCALE + vec2<f32>(500.0, 300.0);
+}}
+
+// 0 = cielo normal .. 1 = centro de una tormenta
+fn storm(col: i32, row: i32) -> f32 {{
+    let p = storm_xy(col, row);
+    return smoothstep(0.6, 0.72, noise(p.x, p.y));
+}}
+
 // nivel de nube (índice en RAMP) de una letra del mapa
 fn cloud(col: i32, row: i32) -> i32 {{
     let X = f32(col) * u.zoom * CELL;
@@ -170,7 +187,8 @@ fn cloud(col: i32, row: i32) -> i32 {{
     let wx = noise(X * 0.4 + u.m, Y * 0.4 + 37.0) - 0.5;
     let wy = noise(X * 0.4 + 71.0, Y * 0.4 + u.m) - 0.5;
     var v = fbm(X + wx * 1.2, Y + wy * 1.2, u.octaves);
-    v = max(v - u.cover, 0.0) / (1.0 - u.cover);
+    let cover = u.cover - 0.2 * storm(col, row);  // en la tormenta, más nube
+    v = max(v - cover, 0.0) / (1.0 - cover);
     return i32(min(1.0, v * 2.2 * fade) * f32(N));
 }}
 
@@ -182,7 +200,19 @@ fn cloud(col: i32, row: i32) -> i32 {{
     let col = u.ox + i32(cell.x);
     let row = u.oy + i32(cell.y);
     let k = clamp((f32(u.oy) * u.ch + gp.y) / (u.map_rows * u.ch), 0.0, 1.0);
-    let sky = {_vec3(SKY_TOP)} + ({_vec3(SKY_BOT)} - {_vec3(SKY_TOP)}) * k;
+    let st = storm(col, row);
+    let sky = mix({_vec3(SKY_TOP)} + ({_vec3(SKY_BOT)} - {_vec3(SKY_TOP)}) * k, vec3<f32>(55.0, 65.0, 85.0), st * 0.7);
+    // relámpago: cada zona (celda del ruido de tormenta) a veces destella un instante
+    let zp = storm_xy(col, row);
+    let zone = floor(zp);
+    let slot = i32(floor(u.time * 0.8));
+    let hz = hash(i32(zone.x) + slot * 7919, i32(zone.y));
+    var flash = 0.0;
+    if (hz % 3u == 0u) {{
+        // se apaga hacia el borde de la zona, para que no se vea un corte recto
+        let e = min(fract(zp), 1.0 - fract(zp));
+        flash = exp(-fract(u.time * 0.8) * 12.0) * smoothstep(0.0, 0.25, min(e.x, e.y));
+    }}
     var bg = sky;
     var fg = sky;
     var idx = 0;
@@ -198,7 +228,7 @@ fn cloud(col: i32, row: i32) -> i32 {{
         let lv = cloud(col, row);
         if (lv == 0) {{
             // estrellas: fijas en el mapa (hash de la celda), del 80% de altura hacia arriba
-            let h = ((bitcast<u32>(col) * 73856093u) ^ (bitcast<u32>(row) * 19349663u)) * 2654435761u & 0xFFFFFFu;
+            let h = hash(col, row);
             let alt = 1.0 - (f32(row) + 0.5) / u.map_rows;
             if (alt >= 0.8 && f32(h) < (0.01 + 0.04 * min(1.0, (alt - 0.8) / 0.2)) * 16777216.0) {{
                 idx = NR + i32(h % NS); fg = {_vec3(STAR)};
@@ -212,8 +242,27 @@ fn cloud(col: i32, row: i32) -> i32 {{
             let base = vec3<f32>(g, g, min(255.0, g + 8.0));
             let sh = clamp(f32(above - below) / f32(N) * 2.5, 0.0, 0.75);
             fg = base + ({_vec3(SHADOW)} - base) * sh;
+            let dark = 60.0 + 60.0 * f32(lv) / f32(N);  // nube de tormenta: gris plomo
+            fg = mix(fg, vec3<f32>(dark, dark, dark + 12.0) * (1.0 - 0.5 * sh), st * 0.85);
             idx = lv;
         }}
+        // lluvia: gotas "/" que caen y el viento corre a la izquierda; sobre cielo y nube liviana
+        let fall = u.time * 60.0;
+        let wet = f32(hash(col + i32(floor(fall * 0.25)), row - i32(floor(fall)))) < 0.2 * st * 16777216.0;
+        if (wet && lv <= 3 && f32(row) / u.map_rows > 0.2) {{
+            idx = SLASH; fg = vec3<f32>(150.0, 175.0, 220.0);
+        }}
+        // rayos: algunos bloques de 120x40 letras tienen un zigzag de "\\" y "/" mientras destella
+        let cb = i32(floor(f32(col) / 120.0));
+        let rb = i32(floor(f32(row) / 40.0));
+        let hb = hash(cb * 31 + slot * 7919, rb);
+        let cx = cb * 120 + 20 + i32(hb % 80u);
+        let zz = ((row % 6) + 6) % 6;
+        if (hb % 4u == 0u && flash > 0.2 && st > 0.5 && lv < 6 && col == cx + min(zz, 6 - zz)) {{
+            idx = select(SLASH, SLASH + 1, zz < 3); fg = vec3<f32>(255.0, 255.0, 210.0);
+        }}
+        bg = mix(bg, vec3<f32>(235.0, 240.0, 255.0), flash * st * 0.35);
+        fg = mix(fg, vec3<f32>(255.0, 255.0, 255.0), flash * st * 0.35);
     }}
     let a = textureLoad(atlas, vec2<i32>(idx * i32(u.cw) + inner.x, inner.y), 0).r;
     return vec4<f32>((bg * (1.0 - a) + fg * a) / 255.0, 1.0);
@@ -270,8 +319,8 @@ class GpuSky:
         px, py = int(np.floor(px)), int(np.floor(py))
         ox, oy = px // self.cw, py // self.ch
         self.dev.queue.write_buffer(self.ubuf, 0, struct.pack(
-            "<iiffffffffii", ox, oy, px - ox * self.cw, py - oy * self.ch, self.cw, self.ch,
-            self.zoom, self.cover, t * MORPH, map_rows, self.octaves, 0))
+            "<iiffffffffif", ox, oy, px - ox * self.cw, py - oy * self.ch, self.cw, self.ch,
+            self.zoom, self.cover, t * MORPH, map_rows, self.octaves, t))
         if (w, h) not in self.targets:
             self.targets[(w, h)] = self.dev.create_texture(
                 size=(w, h, 1), format=wgpu.TextureFormat.rgba8unorm,
