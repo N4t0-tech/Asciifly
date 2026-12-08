@@ -41,6 +41,7 @@ Las letras usan DejaVu Sans Mono (Linux), Consolas (Windows) o Menlo (macOS), la
 |---|---|
 | ← → | girar el avión (la primera flecha lo hace despegar) |
 | ↑ ↓ | acelerar / frenar |
+| X | disparar (mantenla apretada para ráfaga) |
 | Espacio | guardar una foto en `fotos/nube_<seed>_<hora>.png` |
 | Esc | menú de configuración (pausa el juego) |
 

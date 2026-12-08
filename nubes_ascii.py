@@ -345,6 +345,7 @@ class GpuSky:
 
 
 TRAIL_LIFE = 2.5  # segundos que dura la estela
+SHOT_LIFE, SHOT_EVERY = 1.2, 0.12  # segundos que vuela una bala, y entre bala y bala con X apretada
 PLANE = ["  \\", "=--=>", "  /"]  # avioncito visto desde arriba, mirando a la derecha; se gira al dibujarlo
 
 
@@ -410,6 +411,8 @@ def run_window(cfg):
             self.plane = None  # [x, y en el mapa, rumbo en radianes, velocidad px/s]
             self.intro_x = None  # al despegar: x en pantalla mientras entra solo hasta el centro
             self.trail = []  # estela al acelerar: (x, y en el mapa, momento en que se dejó)
+            self.shots = []  # balas: [x, y en el mapa, rumbo, momento del disparo, velocidad px/s]
+            self.last_shot = -1.0
 
         def set_fps(self):
             # tantos cuadros por segundo como refresca el monitor, salvo que se elija otro
@@ -477,7 +480,7 @@ def run_window(cfg):
                 info.append(f"vel   {v / (self.width() / 9):.1f}x")
                 info.append(f"alt   {int(100 * (1 - y / (self.map_rows() * self.ch)))}%")  # truncado: 0% = en el suelo
             self.box(p, info, 12, 12)
-            keys = ["← →  girar   ↑ ↓  acelerar / frenar", "Espacio  foto   Esc  menú"]
+            keys = ["← →  girar   ↑ ↓  acelerar / frenar", "X  disparar   Espacio  foto   Esc  menú"]
             if not self.plane:
                 keys.insert(0, "pulsa una flecha para despegar")
             elif self.intro_x is not None:
@@ -581,6 +584,15 @@ def run_window(cfg):
             self.plane = [x, y, a, v]
             # estela: dos líneas desde la punta de las alas mientras aceleras; se desvanece
             self.trail = [t for t in self.trail if el - t[2] < TRAIL_LIFE]
+            # balas: salen de la nariz, en línea recta, más rápido que el avión
+            self.shots = [b for b in self.shots if el - b[3] < SHOT_LIFE]
+            for b in self.shots:
+                b[0] += math.cos(b[2]) * b[4] * dt
+                b[1] += math.sin(b[2]) * b[4] * dt
+            if Qt.Key_X in k and el - self.last_shot >= SHOT_EVERY:
+                nose = 2.5 * cw * 1.3
+                self.shots.append([x + math.cos(a) * nose, y + math.sin(a) * nose, a, el, v + 6 * cruise])
+                self.last_shot = el
             if Qt.Key_Up in k:
                 ca, sa = math.cos(a), math.sin(a)
                 for side in (-1, 1):
@@ -590,7 +602,7 @@ def run_window(cfg):
                     if last is None or math.hypot(tx - last[0], ty - last[1]) >= cw:
                         self.trail.append((tx, ty, el, side))
 
-        def draw_plane(self, p, px, py):
+        def draw_plane(self, p, px, py, sight=True):
             if self.plane is None:
                 return
             cw, ch = self.cw, self.ch
@@ -614,7 +626,32 @@ def run_window(cfg):
                 c = "=" if age < 0.25 else "-" if age < 0.6 else "."
                 p.drawImage(round(tx - px - cw / 2), round(ty - py + ch * 0.3) - asc, self.trail_img[c])
             p.restore()
+            bullet = QPainterPath()
+            bullet.addText(-cw / 2, ch * 0.3, self.font_, "-")  # centrada en la bala
+            p.save()
+            p.setRenderHint(QPainter.Antialiasing)
+            for bx, by, ba, _, _ in self.shots:
+                p.save()
+                p.translate(bx - px, by - py)
+                p.rotate(math.degrees(ba))
+                p.scale(1.8, 1.8)  # que se vean a la velocidad que van
+                p.strokePath(bullet, QPen(QColor(120, 70, 0), 1.0))
+                p.fillPath(bullet, QColor(255, 225, 60))
+                p.restore()
+            p.restore()
             x, y, a, _ = self.plane
+            if sight and self.intro_x is None:
+                # mira: delante de la nariz, siempre derecha (no gira con el avión)
+                d = 28 * cw
+                sight = QPainterPath()
+                sight.addText(-1.5 * cw, ch * 0.3, self.font_, "(+)")
+                p.save()
+                p.setRenderHint(QPainter.Antialiasing)
+                p.translate(x - px + math.cos(a) * d, y - py + math.sin(a) * d)
+                p.scale(1.3, 1.3)
+                p.setOpacity(0.6)  # discreta: que no tape las nubes
+                p.fillPath(sight, QColor(170, 170, 170))
+                p.restore()
             path = QPainterPath()
             for i, line in enumerate(PLANE):
                 path.addText(-2.5 * cw, (i - 0.7) * ch, self.font_, line)  # centrado en (x, y)
@@ -635,7 +672,7 @@ def run_window(cfg):
         def keyPressEvent(self, e):
             if self.menu is not None:
                 self.menu_key(e.key())
-            elif e.key() in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down):
+            elif e.key() in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_X):
                 self.keys.add(e.key())
             elif e.key() == Qt.Key_Escape:
                 self.open_menu(True)
@@ -651,7 +688,7 @@ def run_window(cfg):
             qimg = QImage(img.data, PHOTO[0], PHOTO[1], img.strides[0], QImage.Format_RGBA8888)
             qimg = qimg.convertToFormat(QImage.Format_RGB888)
             with QPainter(qimg) as p:  # el avión, en el mismo lugar que en la ventana
-                self.draw_plane(p, x0, y0)
+                self.draw_plane(p, x0, y0, sight=False)  # la mira no sale en la foto
             # junto al .exe si es la versión empaquetada (PyInstaller), si no junto al script
             here = sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__)
             folder = os.path.join(os.path.dirname(here), "fotos")
