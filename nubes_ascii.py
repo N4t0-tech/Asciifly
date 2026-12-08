@@ -88,12 +88,31 @@ def levels(noise, w, h, t, density, zoom, origin, map_rows):
     # variedad dentro de la nube (con letra grande serían detalles de ~1 carácter: ruido)
     v = noise.fbm(X + wx * 1.2, Y + wy * 1.2, octaves=5 if zoom < 0.8 else 4)
     v = np.maximum(v - cover, 0.0) / (1.0 - cover)
-    return (np.minimum(1.0, v * 2.2 * fade) * n).astype(int)
+    lv = (np.minimum(1.0, v * 2.2 * fade) * n).astype(int)
+    # suelo: tapa las nubes; capa de pasto, pasto con tierra y tierra
+    top = ground_top(noise, origin[0] + np.arange(w), zoom, map_rows)
+    depth = y - top[None, :]
+    g = len(RAMP) + len(STARS) + np.where(depth < 1, 0, np.where(depth < 3, 1, 2))
+    return np.where(depth >= 0, g, lv)
+
+
+def ground_top(noise, cols, zoom, map_rows):
+    """Fila del mapa donde empieza el suelo en cada columna: colinas suaves de ~2 pantallas
+    de ancho, de 1.5% a 5% del alto del mapa."""
+    c = np.asarray(cols, dtype=float) * zoom * CELL * 0.25
+    v = noise.fbm(c, np.full_like(c, 913.7), octaves=3)
+    return np.floor(map_rows * (1 - 0.015 - 0.035 * np.clip((v - 0.25) / 0.5, 0, 1)))
 
 
 SKY_TOP, SKY_BOT = np.array([14, 62, 128]), np.array([120, 180, 230])  # degradado del cielo
 SHADOW = np.array([90, 100, 125])  # gris azulado de la base de la nube
-STARS, STAR = ".+*", np.array([255, 244, 200])  # estrellas: van después de RAMP en la tabla de letras
+# letras extra, después de RAMP en la tabla: estrellas y suelo, con color fijo (sin sombra);
+# las del suelo además con fondo propio en vez de cielo
+STARS, GROUND = ".+*", "^#%"
+EXTRA = STARS + GROUND
+EXTRA_FG = np.array([[255, 244, 200]] * len(STARS) + [[130, 210, 90], [80, 150, 60], [140, 105, 70]])
+EXTRA_BG = np.array([[0, 0, 0]] * len(STARS) + [[45, 100, 45], [40, 80, 40], [80, 58, 40]])
+EXTRA_HAS_BG = np.array([False] * len(STARS) + [True] * len(GROUND))
 
 
 def stars(origin, w, h, map_rows):
@@ -109,7 +128,7 @@ def stars(origin, w, h, map_rows):
 
 @functools.lru_cache(maxsize=4)
 def glyphs(fsize):
-    """Cada carácter de RAMP + STARS dibujado una vez como máscara (0..1): (letras, alto, ancho)."""
+    """Cada carácter de RAMP + EXTRA dibujado una vez como máscara (0..1): (letras, alto, ancho)."""
     from PIL import Image, ImageDraw, ImageFont
 
     font = None
@@ -125,7 +144,7 @@ def glyphs(fsize):
     asc, desc = font.getmetrics()
     ch = asc + desc
     masks = []
-    for c in RAMP + STARS:
+    for c in RAMP + EXTRA:
         im = Image.new("L", (cw, ch))
         ImageDraw.Draw(im).text((0, 0), c, font=font, fill=255)
         masks.append(np.asarray(im, np.float32) / 255)
@@ -138,19 +157,24 @@ def letter_size(cols, W=1080):
 
 def compose(region, lv, G):
     """Pinta las letras de lv sobre region (el cielo, float32, alto x ancho x 3), en el lugar.
-    lv puede traer estrellas (índices después de RAMP)."""
+    lv puede traer letras de EXTRA (índices después de RAMP)."""
     _, ch, cw = G.shape
     h, w = lv.shape
     n = len(RAMP) - 1
-    star = lv > n
-    cloud = np.where(star, 0, lv)
+    extra = lv > n
+    e = np.where(extra, lv - n - 1, 0)
+    cloud = np.where(extra, 0, lv)
     g = 170 + 85 * cloud / n  # gris -> blanco
     base = np.stack([g, g, np.minimum(255, g + 8)], axis=-1)
     # luz desde arriba: más nube encima que debajo = parte de abajo, en sombra
     pad = np.pad(cloud, ((1, 1), (0, 0)))
     k = np.clip((pad[:-2] - pad[2:]) / n * 2.5, 0.0, 0.75)[..., None]
     color = (base + (SHADOW - base) * k).astype(np.float32)
-    color[star] = STAR
+    color[extra] = EXTRA_FG[e[extra]]
+    # fondo propio (suelo) en vez de cielo
+    up = lambda a: np.repeat(np.repeat(a, ch, axis=0), cw, axis=1)
+    has_bg = extra & EXTRA_HAS_BG[e]
+    region[:] = np.where(up(has_bg)[..., None], up(EXTRA_BG[e]).astype(np.float32), region)
 
     # mosaico: la máscara de cada letra, pintada con el color de su celda
     A = G[lv].transpose(0, 2, 1, 3).reshape(h * ch, w * cw, 1)
@@ -190,7 +214,7 @@ def _levels_job(args):
 def tiles(fsize):
     """Tabla con cada letra ya pintada sobre cada tono de cielo, con cada sombra:
     (SKY_STEPS, letras, SHADE_STEPS, alto, ancho, 3) uint8. Pintar = solo copiar.
-    Las estrellas (después de RAMP) van siempre con su color, sin sombra."""
+    Las letras de EXTRA van siempre con su color, sin sombra (y el suelo con su fondo)."""
     A = glyphs(fsize)[None, :, None, :, :, None]  # 1, letra, 1, alto, ancho, 1
     q = np.linspace(0, 1, SKY_STEPS)[:, None]
     sky = (SKY_TOP + (SKY_BOT - SKY_TOP) * q)[:, None, None, None, None, :]
@@ -199,9 +223,12 @@ def tiles(fsize):
     base = np.stack([g, g, np.minimum(255, g + 8)], axis=-1)[:, None, :]  # letra, 1, 3
     k = np.linspace(0, 0.75, SHADE_STEPS)[None, :, None]
     color = base + (SHADOW - base) * k
-    color = np.concatenate([color, np.broadcast_to(STAR, (len(STARS), SHADE_STEPS, 3))])
+    color = np.concatenate([color, np.broadcast_to(EXTRA_FG[:, None], (len(EXTRA), SHADE_STEPS, 3))])
     color = color[None, :, :, None, None, :]
-    return np.round(sky * (1 - A) + color * A).astype(np.uint8)
+    bg = np.broadcast_to(sky, (SKY_STEPS, len(RAMP) + len(EXTRA), 1, 1, 1, 3)).copy()
+    for i in np.flatnonzero(EXTRA_HAS_BG):
+        bg[:, len(RAMP) + i] = EXTRA_BG[i]
+    return np.round(bg * (1 - A) + color * A).astype(np.uint8)
 
 
 def paint_map_fast(t, density, origin, w, h, cols, fsize, map_rows, pool, parts):
@@ -215,9 +242,11 @@ def paint_map_fast(t, density, origin, w, h, cols, fsize, map_rows, pool, parts)
     lv = np.vstack(list(pool.map(_levels_job, jobs)))
     n = len(RAMP) - 1
     st = stars(origin, w, h, map_rows)
-    shade = np.clip((lv[:-2] - lv[2:]) / n * 2.5, 0.0, 0.75)
+    cloud = np.where(lv > n, 0, lv)
+    shade = np.clip((cloud[:-2] - cloud[2:]) / n * 2.5, 0.0, 0.75)
     shade = np.round(shade / 0.75 * (SHADE_STEPS - 1)).astype(int)
     lv = lv[1:-1]
+    shade[lv > n] = 0
     lv = np.where(lv == 0, st, lv)
     T = tiles(fsize)
     ch, cw = T.shape[3:5]
@@ -409,7 +438,8 @@ def run_window(noise, seed, density, speed, cols, fps):
             x += math.cos(a) * v * dt
             y += math.sin(a) * v * dt
             r = 3 * cw  # medio avión de margen
-            y = min(max(y, r), self.map_rows() * ch - r)  # el mapa tiene techo y suelo
+            ground = ground_top(noise, [x / cw], 70 / cols, self.map_rows())[0] * ch
+            y = min(max(y, r), ground - r)  # el mapa tiene techo y suelo
             # cámara centrada en el avión (clamp_pan la frena en el borde de arriba y abajo)
             self.pan[0] = x - W / 2 - self.now() / step_t * cw
             self.pan[1] = y - H / 2
