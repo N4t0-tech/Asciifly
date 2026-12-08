@@ -273,6 +273,7 @@ def run_window(noise, seed, density, speed, cols, fps):
             self.frames = {}
             self.shown = None  # último pedazo listo: (clave, imagen)
             self.plane = None  # [x, y en el mapa, rumbo en radianes, velocidad px/s]
+            self.intro_x = None  # al despegar: x en pantalla mientras entra solo hasta el centro
             self.keys = set()
             self.last = 0.0
             self.font_ = QFont("DejaVu Sans Mono")
@@ -368,6 +369,8 @@ def run_window(noise, seed, density, speed, cols, fps):
             keys = ["← →  girar   ↑ ↓  acelerar / frenar", "Espacio  foto   Esc  salir"]
             if not self.plane:
                 keys.insert(0, "pulsa una flecha para despegar")
+            elif self.intro_x is not None:
+                keys.insert(0, "despegando...")
             box(keys, 12, self.height() - 12, anchor_bottom=True)
             msg, until = self.toast
             if msg and time.monotonic() < until:
@@ -375,8 +378,9 @@ def run_window(noise, seed, density, speed, cols, fps):
                 box([msg], (self.width() - fm.horizontalAdvance(msg) - 20) // 2, 12)
 
         def fly(self):
-            """Mueve el avión: ← → giran el rumbo, ↑ acelera, ↓ frena. Aparece con la
-            primera flecha, en el centro, y desde ahí la cámara lo sigue."""
+            """Mueve el avión: ← → giran el rumbo, ↑ acelera, ↓ frena. Con la primera
+            flecha entra solo desde el borde izquierdo; al llegar al centro se maneja y la
+            cámara lo sigue."""
             import math
 
             el = time.monotonic() - self.start
@@ -386,8 +390,16 @@ def run_window(noise, seed, density, speed, cols, fps):
             if self.plane is None:
                 if not k:
                     return
+                self.plane = [0.0, 0.0, 0.0, 2 * cruise]
+                self.intro_x = -3 * cw
+            if self.intro_x is not None:
+                # entrada: en coordenadas de pantalla (si no, el viento lo dejaría atrás)
+                self.intro_x += self.plane[3] * dt
                 vx, vy = self.view()
-                self.plane = [vx + W / 2, vy + H / 2, 0.0, cruise]
+                self.plane[0], self.plane[1] = vx + self.intro_x, vy + H / 2
+                if self.intro_x >= W / 2:
+                    self.intro_x = None
+                return
             x, y, a, v = self.plane
             a += ((Qt.Key_Right in k) - (Qt.Key_Left in k)) * 2.5 * dt  # ~2.5 s una vuelta entera
             v += ((Qt.Key_Up in k) - (Qt.Key_Down in k)) * cruise * dt
