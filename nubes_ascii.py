@@ -347,6 +347,8 @@ class GpuSky:
 TRAIL_LIFE = 2.5  # segundos que dura la estela
 SHOT_LIFE, SHOT_EVERY = 1.2, 0.12  # segundos que vuela una bala, y entre bala y bala con X apretada
 PLANE = ["  \\", "=--=>", "  /"]  # avioncito visto desde arriba, mirando a la derecha; se gira al dibujarlo
+PLANE_SIDE = ["|\\____o>", "  o   o"]  # de lado (cerca del suelo), mirando a la derecha
+WHEELS = 1.05  # de la mitad del avión a las ruedas, en altos de letra (a escala 1.3)
 
 
 SIZES = (120, 150, 180, 220, 260)  # letras a lo ancho de la foto (más = letra más chica)
@@ -411,6 +413,7 @@ def run_window(cfg):
             self.plane = None  # [x, y en el mapa, rumbo en radianes, velocidad px/s]
             self.intro_x = None  # al despegar: x en pantalla mientras entra solo hasta el centro
             self.trail = []  # estela al acelerar: (x, y en el mapa, momento en que se dejó)
+            self.landed = False  # en tierra: rueda a lo ancho del suelo
             self.shots = []  # balas: [x, y en el mapa, rumbo, momento del disparo, velocidad px/s]
             self.last_shot = -1.0
 
@@ -431,7 +434,8 @@ def run_window(cfg):
             return MAP_SCREENS * (self.height() // self.ch)
 
         def clamp_pan(self):
-            top = self.map_rows() * self.ch - self.height()
+            # baja un cuarto de pantalla más allá del suelo: en tierra el avión no queda bajo la interfaz
+            top = self.map_rows() * self.ch - self.height() * 0.75
             if self.pan[1] is None:
                 self.pan[1] = top / 2
             self.pan[1] = min(max(self.pan[1], 0.0), top)
@@ -478,13 +482,16 @@ def run_window(cfg):
             if self.plane:
                 x, y, _, v = self.plane
                 info.append(f"vel   {v / (self.width() / 9):.1f}x")
-                info.append(f"alt   {int(100 * (1 - y / (self.map_rows() * self.ch)))}%")  # truncado: 0% = en el suelo
+                alt = 0 if self.landed else int(100 * (1 - y / (self.map_rows() * self.ch)))  # truncado
+                info.append(f"alt   {alt}%")
             self.box(p, info, 12, 12)
             keys = ["← →  girar   ↑ ↓  acelerar / frenar", "X  disparar   Espacio  foto   Esc  menú"]
             if not self.plane:
                 keys.insert(0, "pulsa una flecha para despegar")
             elif self.intro_x is not None:
                 keys.insert(0, "despegando...")
+            elif self.landed:
+                keys.insert(0, "en tierra: ← → dar la vuelta   ↑ acelerar para despegar")
             self.box(p, keys, 12, self.height() - 12, anchor_bottom=True)
             msg, until = self.toast
             if msg and time.monotonic() < until:
@@ -570,14 +577,28 @@ def run_window(cfg):
                     self.intro_x = None
                 return
             x, y, a, v = self.plane
-            a += ((Qt.Key_Right in k) - (Qt.Key_Left in k)) * 2.5 * dt  # ~2.5 s una vuelta entera
-            v += ((Qt.Key_Up in k) - (Qt.Key_Down in k)) * cruise * dt
-            v = min(max(v, cruise * 0.4), cruise * 4)
-            x += math.cos(a) * v * dt
-            y += math.sin(a) * v * dt
-            r = 3 * cw  # medio avión de margen
-            ground = ground_top(self.noise, [x / cw], 70 / self.cfg["cols"], self.map_rows())[0] * ch
-            y = min(max(y, r), ground - r)  # el mapa tiene techo y suelo
+            gy = lambda x: ground_top(self.noise, [x / cw], 70 / self.cfg["cols"], self.map_rows())[0] * ch
+            if self.landed:
+                # en tierra: ← → dan la vuelta, ↑ acelera (y a 2x despega), ↓ frena hasta parar
+                face = -1 if Qt.Key_Left in k else 1 if Qt.Key_Right in k else (1 if math.cos(a) >= 0 else -1)
+                v = min(max(v + ((Qt.Key_Up in k) - (Qt.Key_Down in k)) * cruise * dt, 0.0), cruise * 4)
+                x += face * v * dt
+                y = gy(x) - WHEELS * ch
+                a = 0.0 if face > 0 else math.pi
+                if Qt.Key_Up in k and v >= 2 * cruise:
+                    self.landed = False
+                    a = -0.4 if face > 0 else math.pi + 0.4  # nariz arriba
+                    y -= 2
+            else:
+                a += ((Qt.Key_Right in k) - (Qt.Key_Left in k)) * 2.5 * dt  # ~2.5 s una vuelta entera
+                v += ((Qt.Key_Up in k) - (Qt.Key_Down in k)) * cruise * dt
+                v = min(max(v, cruise * 0.4), cruise * 4)
+                x += math.cos(a) * v * dt
+                y = max(y + math.sin(a) * v * dt, 3 * cw)  # techo del mapa
+                if y >= gy(x) - WHEELS * ch:  # tocó el suelo: aterriza
+                    self.landed = True
+                    y = gy(x) - WHEELS * ch
+                    a = 0.0 if math.cos(a) >= 0 else math.pi
             # cámara centrada en el avión (clamp_pan la frena en el borde de arriba y abajo)
             self.pan[0] = x - W / 2 - self.now() / self.step_t * cw
             self.pan[1] = y - H / 2
@@ -593,7 +614,7 @@ def run_window(cfg):
                 nose = 2.5 * cw * 1.3
                 self.shots.append([x + math.cos(a) * nose, y + math.sin(a) * nose, a, el, v + 6 * cruise])
                 self.last_shot = el
-            if Qt.Key_Up in k:
+            if Qt.Key_Up in k and not self.landed:
                 ca, sa = math.cos(a), math.sin(a)
                 for side in (-1, 1):
                     lx, ly = -0.5 * cw * 1.3, side * 1.3 * ch * 1.3  # punta del ala, sin girar
@@ -652,14 +673,26 @@ def run_window(cfg):
                 p.setOpacity(0.6)  # discreta: que no tape las nubes
                 p.fillPath(sight, QColor(170, 170, 170))
                 p.restore()
+            # cerca del suelo (o en tierra) se ve de lado, con la nariz hacia donde va
+            ground = ground_top(self.noise, [x / cw], 70 / self.cfg["cols"], self.map_rows())[0] * ch
+            side = self.landed or ground - y < 6 * ch
+            if side:
+                face = 1 if math.cos(a) >= 0 else -1
+                pitch = max(-0.6, min(0.6, math.atan2(math.sin(a), abs(math.cos(a)))))  # + = nariz abajo
+                sprite = PLANE_SIDE if face > 0 else [
+                    l.ljust(8)[::-1].translate(str.maketrans("\\/<>[]", "/\\><][")) for l in PLANE_SIDE]
+                angle = pitch * face
+            else:
+                sprite, angle = PLANE, a
             path = QPainterPath()
-            for i, line in enumerate(PLANE):
-                path.addText(-2.5 * cw, (i - 0.7) * ch, self.font_, line)  # centrado en (x, y)
+            for i, line in enumerate(sprite):
+                # centrado en (x, y)
+                path.addText(-max(map(len, sprite)) / 2 * cw, (i - (len(sprite) - 1) / 2 + 0.3) * ch, self.font_, line)
             p.save()
             p.setRenderHint(QPainter.Antialiasing)
             p.translate(x - px, y - py)
             p.scale(1.3, 1.3)  # un poco más grande que las letras de las nubes
-            p.rotate(math.degrees(a))
+            p.rotate(math.degrees(angle))
             # borde fino y relleno rojo vivo
             p.strokePath(path, QPen(QColor(90, 10, 10), 1.2))
             p.fillPath(path, QColor(255, 40, 30))
