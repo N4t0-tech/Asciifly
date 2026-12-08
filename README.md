@@ -16,7 +16,11 @@ Un cielo infinito de nubes hechas con letras ASCII, que recorres manejando un av
 - El cielo se dibuja en la tarjeta gráfica con un shader ([wgpu](https://github.com/pygfx/wgpu-py), que en Linux corre sobre Vulkan), a tantos cuadros por segundo como tu monitor.
 - Fotos a 1080x1350 con un toque, con el avión incluido.
 
-## Instalación
+## Descargar (Windows)
+
+En [Releases](../../releases) está `Asciifly-<versión>-windows.zip`: descomprímelo y abre `Asciifly.exe`, sin instalar nada más. Las fotos se guardan en la carpeta `fotos` junto al `.exe`. Windows puede avisar que es un programa de un editor desconocido (no está firmado): "Más información" → "Ejecutar de todas formas".
+
+## Instalación desde el código
 
 Requiere Python 3.10 o más nuevo y una tarjeta gráfica con Vulkan (en Linux) o Metal / DirectX 12.
 
@@ -25,7 +29,7 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 ```
 
-Para que las letras se vean igual que en las capturas, conviene tener instalada la fuente DejaVu Sans Mono.
+Las letras usan DejaVu Sans Mono (Linux), Consolas (Windows) o Menlo (macOS), la que encuentre.
 
 ## Uso
 
@@ -52,6 +56,15 @@ Toda la configuración se cambia en el menú, con ↑ ↓ para elegir, ← → p
 | Salir del juego | | |
 
 La interfaz muestra la semilla, la velocidad y la altitud del avión. La cámara sigue al avión; al salir se imprime la semilla en la terminal.
+
+## Publicar una versión
+
+Al subir un tag `vX.Y.Z`, GitHub Actions arma `Asciifly.exe` en Windows con PyInstaller y lo publica en Releases (`.github/workflows/release.yml`):
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
 
 ## Contribuir
 

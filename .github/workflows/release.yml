@@ -1,0 +1,24 @@
+# Al subir un tag vX.Y.Z, arma Asciifly.exe en Windows y lo publica en Releases.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt pyinstaller
+      - run: pyinstaller --onefile --windowed --name Asciifly nubes_ascii.py
+      - run: Compress-Archive -Path dist/Asciifly.exe -DestinationPath Asciifly-${{ github.ref_name }}-windows.zip
+      - run: gh release create ${{ github.ref_name }} Asciifly-${{ github.ref_name }}-windows.zip --title "Asciifly ${{ github.ref_name }}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
