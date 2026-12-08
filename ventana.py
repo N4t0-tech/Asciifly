@@ -106,6 +106,10 @@ class Sky(QWidget):
         dt, self.last = el - self.last, el
         plane = self.plane
         plane.update(self.keys, el, dt, self.width(), self.height(), self.view())
+        if plane.crash:  # vuelve a entrar desde el borde con la próxima flecha
+            self.toast = (plane.crash, time.monotonic() + 3.5)
+            self.plane = plane = Plane(self.cw, self.ch, plane.font, self.ground_y)
+            self.keys = set()
         if plane.flying:  # cámara centrada en el avión (clamp_pan la frena arriba y abajo)
             self.pan[0] = plane.x - self.width() / 2 - self.now() / self.step_t * self.cw
             self.pan[1] = plane.y - self.height() / 2

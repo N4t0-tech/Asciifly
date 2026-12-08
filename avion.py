@@ -12,6 +12,8 @@ PLANE_SIDE = ["|\\____o>", "  o   o"]  # de lado (cerca del suelo), mirando a la
 WHEELS = 1.05  # de la mitad del avión a las ruedas, en altos de letra (a escala 1.3)
 SCALE = 1.3  # el avión, un poco más grande que las letras de las nubes
 SIGHT_DIST = 28  # la mira, a cuántas letras delante de la nariz
+LAND_SPEED = 1.5  # para aterrizar: a lo sumo esta velocidad (en veces la de crucero)...
+LAND_PITCH = math.radians(20)  # ...y bajando con la nariz a lo sumo así de inclinada
 
 
 class Plane:
@@ -25,6 +27,7 @@ class Plane:
         self.x = self.y = self.a = self.v = 0.0  # posición, rumbo (radianes) y velocidad (px/s)
         self.intro_x = None  # al despegar: x en pantalla mientras entra solo hasta el centro
         self.landed = False  # en tierra: rueda a lo ancho del suelo
+        self.crash = None  # por qué se estrelló (la ventana lo muestra y lo hace despegar de nuevo)
         self.trail = []  # estela al acelerar: (x, y, momento en que se dejó, ala)
         self.shots = []  # balas: [x, y, rumbo, momento del disparo, velocidad px/s]
         self.last_shot = -1.0
@@ -34,6 +37,11 @@ class Plane:
     def flying(self):
         """Ya se maneja (y la cámara lo sigue)."""
         return self.active and self.intro_x is None
+
+    @property
+    def near_ground(self):
+        """Cerca del suelo (o en tierra): se ve de lado y valen las reglas para aterrizar."""
+        return self.landed or self.ground_y(self.x) - self.y < 6 * self.ch
 
     def update(self, keys, el, dt, W, H, view):
         """Un cuadro: keys = teclas apretadas, el = segundos de juego, view = esquina de la pantalla."""
@@ -64,6 +72,13 @@ class Plane:
         self.x += math.cos(self.a) * self.v * dt
         self.y = max(self.y + math.sin(self.a) * self.v * dt, 3 * self.cw)  # techo del mapa
         if self.y >= self.ground_y(self.x) - WHEELS * self.ch:
+            pitch = math.atan2(math.sin(self.a), abs(math.cos(self.a)))  # + = nariz abajo
+            if self.v > LAND_SPEED * cruise:
+                self.crash = f"¡te estrellaste! llegaste a {self.v / cruise:.1f}x, frena a {LAND_SPEED}x o menos"
+            elif pitch > LAND_PITCH:
+                self.crash = f"¡te estrellaste! bajabas a {math.degrees(pitch):.0f}°, baja más suave (≤ {math.degrees(LAND_PITCH):.0f}°)"
+            if self.crash:
+                return
             self.landed = True
             self.y = self.ground_y(self.x) - WHEELS * self.ch
             self.a = 0.0 if math.cos(self.a) >= 0 else math.pi
@@ -174,7 +189,7 @@ class Plane:
 
     def _draw_body(self, p, px, py):
         # cerca del suelo (o en tierra) se ve de lado, con la nariz hacia donde va
-        if self.landed or self.ground_y(self.x) - self.y < 6 * self.ch:
+        if self.near_ground:
             face = 1 if math.cos(self.a) >= 0 else -1
             pitch = max(-0.6, min(0.6, math.atan2(math.sin(self.a), abs(math.cos(self.a)))))  # + = nariz abajo
             width = max(map(len, PLANE_SIDE))
@@ -193,3 +208,4 @@ class Plane:
         p.strokePath(path, QPen(QColor(90, 10, 10), 1.2))
         p.fillPath(path, QColor(255, 40, 30))
         p.restore()
+

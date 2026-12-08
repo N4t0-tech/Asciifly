@@ -45,6 +45,10 @@ Las letras usan DejaVu Sans Mono (Linux), Consolas (Windows) o Menlo (macOS), la
 | Espacio | guardar una foto en `fotos/nube_<seed>_<hora>.png` |
 | Esc | menú de configuración (pausa el juego) |
 
+Para aterrizar hay que tocar el suelo a 1.5x de velocidad o menos y bajando suave (20° o menos);
+si no, el avión se estrella y vuelve a despegar desde el borde. En tierra, ← → dan la vuelta y ↑
+acelera hasta despegar.
+
 Toda la configuración se cambia en el menú, con ↑ ↓ para elegir, ← → para cambiar y Enter para aceptar:
 
 | Opción | Qué cambia | Al empezar |

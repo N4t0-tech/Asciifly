@@ -3,6 +3,8 @@
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 
+from avion import LAND_SPEED
+
 SIZES = (120, 150, 180, 220, 260)  # letras a lo ancho de la foto (más = letra más chica)
 FPS_CHOICES = (None, 30, 60, 120, 144)  # None = los del monitor
 
@@ -27,7 +29,7 @@ def box(p, lines, x, y, width, anchor_bottom=False, bold=None):
 
 
 def draw_hud(p, W, H, seed, plane, cruise, alt, toast):
-    """Datos del vuelo arriba a la izquierda, controles abajo, aviso (toast) arriba al centro."""
+    """Datos del vuelo arriba a la izquierda, controles abajo, aviso (toast) al centro."""
     info = [f"seed  {seed}"]
     if plane.active:
         info.append(f"vel   {plane.v / cruise:.1f}x")
@@ -40,9 +42,11 @@ def draw_hud(p, W, H, seed, plane, cruise, alt, toast):
         keys.insert(0, "despegando...")
     elif plane.landed:
         keys.insert(0, "en tierra: ← → dar la vuelta   ↑ acelerar para despegar")
+    elif plane.near_ground:
+        keys.insert(0, f"para aterrizar: ↓ frena a {LAND_SPEED}x o menos y baja suave")
     box(p, keys, 12, H - 12, W, anchor_bottom=True)
     if toast:
-        box(p, [toast], None, 12, W)
+        box(p, [toast], None, H // 3, W)
 
 
 def menu_items(cfg):
