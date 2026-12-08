@@ -11,7 +11,7 @@ from PySide6.QtGui import QFont, QImage, QPainter
 from PySide6.QtWidgets import QApplication, QWidget
 
 import interfaz
-from avion import Plane
+from avion import Explosion, Plane
 from cielo import CELL, GpuSky, ValueNoise, ground_top, letter_size
 
 PHOTO = (1080, 1350)  # tamaño de la foto (4:5 de Instagram) y proporción de la ventana
@@ -64,6 +64,7 @@ class Sky(QWidget):
         self.pan = [0.0, None]  # corrimiento de la cámara; y se ubica al mostrar (mitad del mapa)
         self.t_base, self.el_base = self.now(), self.el()  # el viento sigue desde donde iba
         self.plane = Plane(self.cw, self.ch, mono_font(fsize, bold=True), self.ground_y)
+        self.boom = None  # explosión del último choque
 
     def set_fps(self):
         # tantos cuadros por segundo como refresca el monitor, salvo que se elija otro
@@ -108,6 +109,7 @@ class Sky(QWidget):
         plane.update(self.keys, el, dt, self.width(), self.height(), self.view())
         if plane.crash:  # vuelve a entrar desde el borde con la próxima flecha
             self.toast = (plane.crash, time.monotonic() + 3.5)
+            self.boom = Explosion(plane.x, plane.y, el, plane.font, self.cw, self.ch)
             self.plane = plane = Plane(self.cw, self.ch, plane.font, self.ground_y)
             self.keys = set()
         if plane.flying:  # cámara centrada en el avión (clamp_pan la frena arriba y abajo)
@@ -119,6 +121,8 @@ class Sky(QWidget):
         with QPainter(self) as p:
             p.drawImage(0, 0, qimg)
             plane.draw(p, np.floor(px), np.floor(py), el)
+            if self.boom and self.boom.alive(el):
+                self.boom.draw(p, np.floor(px), np.floor(py), el)
             p.setFont(self.hud_font)
             alt = 0 if plane.landed else int(100 * (1 - plane.y / (self.map_rows() * self.ch)))  # truncado
             msg, until = self.toast
@@ -193,6 +197,8 @@ class Sky(QWidget):
         qimg = qimg.convertToFormat(QImage.Format_RGB888)
         with QPainter(qimg) as p:  # el avión, en el mismo lugar que en la ventana
             self.plane.draw(p, x0, y0, self.el(), sight=False)
+            if self.boom:
+                self.boom.draw(p, x0, y0, self.el())
         # junto al .exe si es la versión empaquetada (PyInstaller), si no junto al script
         here = sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__)
         folder = os.path.join(os.path.dirname(here), "fotos")

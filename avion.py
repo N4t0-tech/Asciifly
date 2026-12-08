@@ -1,9 +1,10 @@
 """El avioncito: cómo vuela, aterriza y dispara (update) y cómo se dibuja (draw)."""
 
 import math
+import random
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QFontMetrics, QImage, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPen
 
 TRAIL_LIFE = 2.5  # segundos que dura la estela
 SHOT_LIFE, SHOT_EVERY = 1.2, 0.12  # segundos que vuela una bala, y entre bala y bala con X apretada
@@ -14,6 +15,8 @@ SCALE = 1.3  # el avión, un poco más grande que las letras de las nubes
 SIGHT_DIST = 28  # la mira, a cuántas letras delante de la nariz
 LAND_SPEED = 1.5  # para aterrizar: a lo sumo esta velocidad (en veces la de crucero)...
 LAND_PITCH = math.radians(20)  # ...y bajando con la nariz a lo sumo así de inclinada
+BOOM_LIFE = 1.5  # segundos que dura la explosión al estrellarse
+BOOM_COLORS = ((255, 240, 120), (255, 150, 40), (220, 50, 20), (90, 90, 95))  # fuego a humo
 
 
 class Plane:
@@ -209,3 +212,51 @@ class Plane:
         p.fillPath(path, QColor(255, 40, 30))
         p.restore()
 
+
+class Explosion:
+    """Al estrellarse: un destello y chispas de letras que saltan, se apagan a humo y caen."""
+
+    def __init__(self, x, y, el, font, cw, ch):
+        self.x, self.y, self.t0, self.cw, self.ch = x, y, el, cw, ch
+        self.font = QFont(font)
+        self.font.setPixelSize(round(font.pixelSize() * 1.8))  # chispas más grandes que las nubes
+        rng = random.Random()
+        # hacia arriba y a los costados (el suelo está abajo): (ángulo, distancia, letra, retraso de color)
+        self.bits = [(rng.uniform(-math.pi, 0), rng.uniform(0.25, 1) * 32 * cw, rng.choice("*#@%+x"),
+                      rng.uniform(0, 0.3)) for _ in range(60)]
+
+    def alive(self, el):
+        return el - self.t0 < BOOM_LIFE
+
+    def draw(self, p, px, py, el):
+        k = (el - self.t0) / BOOM_LIFE  # 0 recién .. 1 terminó
+        if not 0 <= k < 1:
+            return
+        cx, cy = self.x - px, self.y - py
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        if k < 0.3:  # destello
+            p.setOpacity(1 - k / 0.3)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(255, 245, 200))
+            r = self.cw * (4 + 30 * k)
+            p.drawEllipse(QPointF(cx, cy), r, r * 0.8)
+        p.setFont(self.font)
+        out = 1 - (1 - k) ** 3  # salen rápido y se frenan
+        for a, d, c, late in self.bits:
+            col = _blend(BOOM_COLORS, min(1.0, k * 1.6 + late))
+            p.setOpacity(min(1.0, 2.5 * (1 - k)))
+            p.setPen(QColor(*col))
+            bx = cx + math.cos(a) * d * out - self.cw / 2
+            by = cy + math.sin(a) * d * out * 0.7 + k * k * 4 * self.ch  # gravedad
+            by = min(by, cy + self.ch) + self.ch * 0.6  # no se hunden en el suelo
+            p.drawText(QPointF(bx, by), c)
+        p.restore()
+
+
+def _blend(colors, t):
+    """Color en t (0..1) a lo largo de la lista de colores."""
+    t *= len(colors) - 1
+    i = min(int(t), len(colors) - 2)
+    f = t - i
+    return tuple(round(a + (b - a) * f) for a, b in zip(colors[i], colors[i + 1]))
