@@ -303,7 +303,7 @@ def run_window(noise, seed, density, speed, cols, fps):
     El mapa es infinito a lo ancho y MAP_SCREENS pantallas de alto (arriba cielo oscuro,
     abajo el suelo). El cielo lo dibuja la tarjeta gráfica en cada cuadro."""
     from PySide6.QtCore import Qt, QTimer
-    from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen
+    from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPen
     from PySide6.QtWidgets import QApplication, QWidget
 
     MAP_SCREENS = 6
@@ -456,12 +456,24 @@ def run_window(noise, seed, density, speed, cols, fps):
             if self.plane is None:
                 return
             el = time.monotonic() - self.start
+            if not hasattr(self, "trail_img"):
+                # letras de la estela dibujadas una vez: drawText por cada punto, cada cuadro, es lento
+                self.trail_img = {}
+                for c in "=-.":
+                    im = QImage(cw, ch, QImage.Format_ARGB32_Premultiplied)
+                    im.fill(0)
+                    with QPainter(im) as q:
+                        q.setFont(self.font_)
+                        q.setPen(QColor(255, 255, 255))
+                        q.drawText(0, QFontMetrics(self.font_).ascent(), c)
+                    self.trail_img[c] = im
+            asc = QFontMetrics(self.font_).ascent()
             p.save()
-            p.setFont(self.font_)
             for tx, ty, t0, _ in self.trail:
                 age = (el - t0) / TRAIL_LIFE  # 0 recién hecha .. 1 desaparece
-                p.setPen(QColor(255, 255, 255, round(230 * (1 - age))))
-                p.drawText(round(tx - px - cw / 2), round(ty - py + ch * 0.3), "=" if age < 0.25 else "-" if age < 0.6 else ".")
+                p.setOpacity(0.9 * (1 - age))
+                c = "=" if age < 0.25 else "-" if age < 0.6 else "."
+                p.drawImage(round(tx - px - cw / 2), round(ty - py + ch * 0.3) - asc, self.trail_img[c])
             p.restore()
             x, y, a, _ = self.plane
             path = QPainterPath()
