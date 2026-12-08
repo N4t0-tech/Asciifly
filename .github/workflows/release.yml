@@ -17,7 +17,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -r requirements.txt pyinstaller
-      - run: pyinstaller --onefile --windowed --name Asciifly nubes_ascii.py
+      - run: pyinstaller --onefile --windowed --name Asciifly --add-data "cielo.wgsl;." nubes_ascii.py
       - run: Compress-Archive -Path dist/Asciifly.exe -DestinationPath Asciifly-${{ github.ref_name }}-windows.zip
       - run: gh release create ${{ github.ref_name }} Asciifly-${{ github.ref_name }}-windows.zip --title "Asciifly ${{ github.ref_name }}" --generate-notes
         env:
