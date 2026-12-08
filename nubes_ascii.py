@@ -8,11 +8,9 @@ shader (wgpu, que en Linux corre sobre Vulkan).
 
 Uso:
   .venv/bin/python nubes_ascii.py
-  .venv/bin/python nubes_ascii.py --seed 42 --density 0.5 --speed 1.5 --cols 180
-Flechas: manejar el avión (la cámara lo sigue) · Espacio: foto 1080x1350 · Esc: salir
+Flechas: manejar el avión (la cámara lo sigue) · Espacio: foto 1080x1350 · Esc: menú de configuración
 """
 
-import argparse
 import functools
 import os
 import random
@@ -346,21 +344,24 @@ TRAIL_LIFE = 2.5  # segundos que dura la estela
 PLANE = ["  \\", "=--=>", "  /"]  # avioncito visto desde arriba, mirando a la derecha; se gira al dibujarlo
 
 
-def run_window(noise, seed, density, speed, cols, fps):
+SIZES = (120, 150, 180, 220, 260)  # letras a lo ancho de la foto (más = letra más chica)
+FPS_CHOICES = (None, 30, 60, 120, 144)  # None = los del monitor
+
+
+def run_window(cfg):
     """Animación en una ventana: un cielo enorme que recorres manejando el avioncito.
 
     El mapa es infinito a lo ancho y MAP_SCREENS pantallas de alto (arriba cielo oscuro,
-    abajo el suelo). El cielo lo dibuja la tarjeta gráfica en cada cuadro."""
+    abajo el suelo). El cielo lo dibuja la tarjeta gráfica en cada cuadro. Esc abre el menú
+    de configuración (cfg: seed, density, speed, cols, fps)."""
+    import math
+
     from PySide6.QtCore import Qt, QTimer
     from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPen
     from PySide6.QtWidgets import QApplication, QWidget
 
     MAP_SCREENS = 6
-    step_t = CELL * 70 / cols  # tiempo que tarda el viento en correr una letra
-    # letra y nubes del mismo tamaño que en la foto de 1080 de ancho
-    fsize = letter_size(cols)
-    gpu = GpuSky(noise, fsize, density, cols)
-    ch, cw = gpu.ch, gpu.cw
+    app = QApplication.instance() or QApplication(sys.argv[:1])
 
     class Sky(QWidget):
         def __init__(self):
@@ -370,34 +371,60 @@ def run_window(noise, seed, density, speed, cols, fps):
             scr = QApplication.primaryScreen().availableGeometry()
             hh = min(PHOTO[1], int(scr.height() * 0.9))
             self.resize(min(int(hh * PHOTO[0] / PHOTO[1]), scr.width()), hh)
+            self.cfg = dict(cfg)
             self.start = time.monotonic()
+            self.paused_at = None  # con el menú abierto el juego se detiene
+            self.t_base = self.el_base = 0.0  # para cambiar la velocidad del viento sin saltos
+            self.menu = None  # índice de la opción elegida, o None si el menú está cerrado
+            self.keys = set()
+            self.last = 0.0
+            self.hud_font = QFont("DejaVu Sans Mono")
+            self.hud_font.setPixelSize(13)
+            self.menu_font = QFont("DejaVu Sans Mono")
+            self.menu_font.setPixelSize(16)
+            self.toast = ("", 0.0)  # (mensaje, hasta cuándo se muestra)
+            self.timer = QTimer(self)
+            self.timer.setTimerType(Qt.PreciseTimer)
+            self.timer.timeout.connect(self.update)
+            self.setup()
+            self.set_fps()
+
+        def setup(self):
+            """(Re)arma el cielo con la seed y el tamaño de letra de cfg; el avión vuelve a despegar."""
+            c = self.cfg
+            self.noise = ValueNoise(c["seed"])
+            self.fsize = letter_size(c["cols"])  # letra y nubes como en la foto de 1080 de ancho
+            self.gpu = GpuSky(self.noise, self.fsize, c["density"], c["cols"])
+            self.cw, self.ch = self.gpu.cw, self.gpu.ch
+            self.step_t = CELL * 70 / c["cols"]  # tiempo que tarda el viento en correr una letra
+            self.font_ = QFont("DejaVu Sans Mono")
+            self.font_.setPixelSize(self.fsize)
+            self.font_.setBold(True)
+            self.trail_img = None
             self.pan = [0.0, None]  # corrimiento de la cámara; y se ubica al mostrar (mitad del mapa)
+            self.t_base, self.el_base = self.now(), self.el()  # el viento sigue desde donde iba
             self.plane = None  # [x, y en el mapa, rumbo en radianes, velocidad px/s]
             self.intro_x = None  # al despegar: x en pantalla mientras entra solo hasta el centro
             self.trail = []  # estela al acelerar: (x, y en el mapa, momento en que se dejó)
-            self.keys = set()
-            self.last = 0.0
-            self.font_ = QFont("DejaVu Sans Mono")
-            self.font_.setPixelSize(fsize)
-            self.font_.setBold(True)
-            self.hud_font = QFont("DejaVu Sans Mono")
-            self.hud_font.setPixelSize(13)
-            self.toast = ("", 0.0)  # (mensaje, hasta cuándo se muestra)
-            timer = QTimer(self)
-            timer.setTimerType(Qt.PreciseTimer)
-            timer.timeout.connect(self.update)
-            # tantos cuadros por segundo como refresca el monitor (si no se pidió otra cosa)
-            hz = fps or QApplication.primaryScreen().refreshRate() or 60
-            timer.start(max(1, round(1000 / hz)))
+
+        def set_fps(self):
+            # tantos cuadros por segundo como refresca el monitor, salvo que se elija otro
+            hz = self.cfg["fps"] or QApplication.primaryScreen().refreshRate() or 60
+            self.timer.start(max(1, round(1000 / hz)))
+
+        def el(self):
+            """Segundos de juego (no corren con el menú abierto)."""
+            return (self.paused_at or time.monotonic()) - self.start
 
         def now(self):
-            return (time.monotonic() - self.start) * 0.45 * speed
+            """Tiempo del viento."""
+            return getattr(self, "t_base", 0.0) + (self.el() - getattr(self, "el_base", 0.0)) * 0.45 * self.cfg["speed"]
 
         def map_rows(self):
-            return MAP_SCREENS * (self.height() // ch)
+            return MAP_SCREENS * (self.height() // self.ch)
 
         def clamp_pan(self):
-            top = self.map_rows() * ch - self.height()
+            top = self.map_rows() * self.ch - self.height()
             if self.pan[1] is None:
                 self.pan[1] = top / 2
             self.pan[1] = min(max(self.pan[1], 0.0), top)
@@ -405,60 +432,120 @@ def run_window(noise, seed, density, speed, cols, fps):
         def view(self):
             """Posición de la esquina de la vista en el mapa, en píxeles."""
             self.clamp_pan()
-            return self.now() / step_t * cw + self.pan[0], self.pan[1]
+            return self.now() / self.step_t * self.cw + self.pan[0], self.pan[1]
 
         def paintEvent(self, _):
             self.fly()
             px, py = self.view()
-            img = gpu.render(px, py, self.width(), self.height(), self.now(), self.map_rows())
+            img = self.gpu.render(px, py, self.width(), self.height(), self.now(), self.map_rows())
             qimg = QImage(img.data, img.shape[1], img.shape[0], img.strides[0], QImage.Format_RGBA8888)
             with QPainter(self) as p:
                 p.drawImage(0, 0, qimg)
                 self.draw_plane(p, np.floor(px), np.floor(py))
-                self.draw_hud(p, py)
+                self.draw_hud(p)
+                if self.menu is not None:
+                    self.draw_menu(p)
 
-        def draw_hud(self, p, py):
+        def box(self, p, lines, x, y, anchor_bottom=False, bold=None):
+            """Recuadro semitransparente con líneas de texto; bold: índice de la línea resaltada."""
+            fm = p.fontMetrics()
+            lh = fm.height()
+            w = max(fm.horizontalAdvance(t) for t in lines) + 20
+            h = lh * len(lines) + 12
+            if x is None:
+                x = (self.width() - w) // 2
+            if anchor_bottom:
+                y -= h
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(10, 20, 40, 150))
+            p.drawRoundedRect(x, y, w, h, 8, 8)
+            for i, t in enumerate(lines):
+                p.setPen(QColor(255, 210, 90) if i == bold else QColor(235, 240, 250))
+                p.drawText(x + 10, y + 6 + fm.ascent() + i * lh, t)
+            return w, h
+
+        def draw_hud(self, p):
             """Interfaz: datos del vuelo arriba a la izquierda, controles abajo, avisos al centro."""
-            def box(lines, x, y, anchor_bottom=False):
-                fm = p.fontMetrics()
-                lh = fm.height()
-                w = max(fm.horizontalAdvance(t) for t in lines) + 20
-                h = lh * len(lines) + 12
-                if anchor_bottom:
-                    y -= h
-                p.setPen(Qt.NoPen)
-                p.setBrush(QColor(10, 20, 40, 150))
-                p.drawRoundedRect(x, y, w, h, 8, 8)
-                p.setPen(QColor(235, 240, 250))
-                for i, t in enumerate(lines):
-                    p.drawText(x + 10, y + 6 + fm.ascent() + i * lh, t)
-                return w, h
-
             p.setFont(self.hud_font)
-            info = [f"seed  {seed}"]
+            info = [f"seed  {self.cfg['seed']}"]
             if self.plane:
                 x, y, _, v = self.plane
                 info.append(f"vel   {v / (self.width() / 9):.1f}x")
-                info.append(f"alt   {int(100 * (1 - y / (self.map_rows() * ch)))}%")  # truncado: 0% = en el suelo
-            box(info, 12, 12)
-            keys = ["← →  girar   ↑ ↓  acelerar / frenar", "Espacio  foto   Esc  salir"]
+                info.append(f"alt   {int(100 * (1 - y / (self.map_rows() * self.ch)))}%")  # truncado: 0% = en el suelo
+            self.box(p, info, 12, 12)
+            keys = ["← →  girar   ↑ ↓  acelerar / frenar", "Espacio  foto   Esc  menú"]
             if not self.plane:
                 keys.insert(0, "pulsa una flecha para despegar")
             elif self.intro_x is not None:
                 keys.insert(0, "despegando...")
-            box(keys, 12, self.height() - 12, anchor_bottom=True)
+            self.box(p, keys, 12, self.height() - 12, anchor_bottom=True)
             msg, until = self.toast
             if msg and time.monotonic() < until:
-                fm = p.fontMetrics()
-                box([msg], (self.width() - fm.horizontalAdvance(msg) - 20) // 2, 12)
+                self.box(p, [msg], None, 12)
+
+        def menu_items(self):
+            c = self.cfg
+            return [
+                ("Continuar", None),
+                (f"Densidad de nubes     ◀ {c['density']:.2f} ▶", "density"),
+                (f"Velocidad del viento  ◀ {c['speed']:.2f}x ▶", "speed"),
+                (f"Tamaño de letra       ◀ {c['cols']} letras ▶", "cols"),
+                (f"Cuadros por segundo   ◀ {c['fps'] or 'monitor'} ▶", "fps"),
+                (f"Nuevo cielo  (seed {c['seed']})", "seed"),
+                ("Salir del juego", "quit"),
+            ]
+
+        def draw_menu(self, p):
+            p.fillRect(self.rect(), QColor(0, 0, 0, 110))
+            p.setFont(self.menu_font)
+            items = [f"{'›' if i == self.menu else ' '} {t}" for i, (t, _) in enumerate(self.menu_items())]
+            lines = ["CONFIGURACIÓN", ""] + items + ["", "↑ ↓ elegir  ← → cambiar  Enter aceptar  Esc volver"]
+            h = p.fontMetrics().height() * len(lines) + 12
+            self.box(p, lines, None, (self.height() - h) // 2, bold=self.menu + 2)
+
+        def open_menu(self, on):
+            if on:
+                self.menu, self.paused_at, self.keys = 0, time.monotonic(), set()
+            else:
+                self.start += time.monotonic() - self.paused_at
+                self.menu = self.paused_at = None
+
+        def menu_key(self, key):
+            items = self.menu_items()
+            what = items[self.menu][1]
+            c = self.cfg
+            step = {Qt.Key_Left: -1, Qt.Key_Right: 1}.get(key, 0)
+            if key == Qt.Key_Escape:
+                self.open_menu(False)
+            elif key in (Qt.Key_Up, Qt.Key_Down):
+                self.menu = (self.menu + (1 if key == Qt.Key_Down else -1)) % len(items)
+            elif step and what == "density":
+                c["density"] = round(min(0.9, max(0.1, c["density"] + 0.05 * step)), 2)
+                self.gpu.cover = 1.0 - c["density"]
+            elif step and what == "speed":
+                self.t_base, self.el_base = self.now(), self.el()  # sin salto en el viento
+                c["speed"] = min(3.0, max(0.0, c["speed"] + 0.25 * step))
+            elif step and what == "cols":
+                c["cols"] = SIZES[(SIZES.index(c["cols"]) + step) % len(SIZES)]
+                self.setup()
+            elif step and what == "fps":
+                c["fps"] = FPS_CHOICES[(FPS_CHOICES.index(c["fps"]) + step) % len(FPS_CHOICES)]
+                self.set_fps()
+            elif key in (Qt.Key_Return, Qt.Key_Enter):
+                if what is None:
+                    self.open_menu(False)
+                elif what == "seed":
+                    c["seed"] = random.randrange(1 << 30)
+                    self.setup()
+                elif what == "quit":
+                    self.close()
 
         def fly(self):
             """Mueve el avión: ← → giran el rumbo, ↑ acelera, ↓ frena. Con la primera
             flecha entra solo desde el borde izquierdo; al llegar al centro se maneja y la
             cámara lo sigue."""
-            import math
-
-            el = time.monotonic() - self.start
+            cw, ch = self.cw, self.ch
+            el = self.el()
             dt, self.last = el - self.last, el
             k, W, H = self.keys, self.width(), self.height()
             cruise = W / 9  # 9 s en cruzar la pantalla
@@ -482,10 +569,10 @@ def run_window(noise, seed, density, speed, cols, fps):
             x += math.cos(a) * v * dt
             y += math.sin(a) * v * dt
             r = 3 * cw  # medio avión de margen
-            ground = ground_top(noise, [x / cw], 70 / cols, self.map_rows())[0] * ch
+            ground = ground_top(self.noise, [x / cw], 70 / self.cfg["cols"], self.map_rows())[0] * ch
             y = min(max(y, r), ground - r)  # el mapa tiene techo y suelo
             # cámara centrada en el avión (clamp_pan la frena en el borde de arriba y abajo)
-            self.pan[0] = x - W / 2 - self.now() / step_t * cw
+            self.pan[0] = x - W / 2 - self.now() / self.step_t * cw
             self.pan[1] = y - H / 2
             self.plane = [x, y, a, v]
             # estela: dos líneas desde la punta de las alas mientras aceleras; se desvanece
@@ -500,12 +587,11 @@ def run_window(noise, seed, density, speed, cols, fps):
                         self.trail.append((tx, ty, el, side))
 
         def draw_plane(self, p, px, py):
-            import math
-
             if self.plane is None:
                 return
-            el = time.monotonic() - self.start
-            if not hasattr(self, "trail_img"):
+            cw, ch = self.cw, self.ch
+            el = self.el()
+            if self.trail_img is None:
                 # letras de la estela dibujadas una vez: drawText por cada punto, cada cuadro, es lento
                 self.trail_img = {}
                 for c in "=-.":
@@ -543,50 +629,46 @@ def run_window(noise, seed, density, speed, cols, fps):
                 self.keys.discard(e.key())
 
         def keyPressEvent(self, e):
-            if e.key() in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down):
+            if self.menu is not None:
+                self.menu_key(e.key())
+            elif e.key() in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down):
                 self.keys.add(e.key())
-            if e.key() in (Qt.Key_Escape, Qt.Key_Q):
-                self.close()
+            elif e.key() == Qt.Key_Escape:
+                self.open_menu(True)
             elif e.key() == Qt.Key_Space:
-                # foto de lo que se ve, a tamaño de foto, centrada en la vista
-                px, py = self.view()
-                x0 = np.floor(px + self.width() / 2 - PHOTO[0] / 2)
-                y0 = np.floor(py + self.height() / 2 - PHOTO[1] / 2)
-                img = gpu.render(x0, y0, PHOTO[0], PHOTO[1], self.now(), self.map_rows())
-                qimg = QImage(img.data, PHOTO[0], PHOTO[1], img.strides[0], QImage.Format_RGBA8888)
-                qimg = qimg.convertToFormat(QImage.Format_RGB888)
-                with QPainter(qimg) as p:  # el avión, en el mismo lugar que en la ventana
-                    self.draw_plane(p, x0, y0)
-                folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fotos")
-                os.makedirs(folder, exist_ok=True)
-                path = os.path.join(folder, f"nube_{seed}_{int(time.time())}.png")
-                qimg.save(path)
-                print(f"foto guardada: {path}")
-                self.toast = (f"foto guardada: fotos/{os.path.basename(path)}", time.monotonic() + 2.5)
+                self.photo()
+
+        def photo(self):
+            """Foto de lo que se ve, a tamaño de foto, centrada en la vista."""
+            px, py = self.view()
+            x0 = np.floor(px + self.width() / 2 - PHOTO[0] / 2)
+            y0 = np.floor(py + self.height() / 2 - PHOTO[1] / 2)
+            img = self.gpu.render(x0, y0, PHOTO[0], PHOTO[1], self.now(), self.map_rows())
+            qimg = QImage(img.data, PHOTO[0], PHOTO[1], img.strides[0], QImage.Format_RGBA8888)
+            qimg = qimg.convertToFormat(QImage.Format_RGB888)
+            with QPainter(qimg) as p:  # el avión, en el mismo lugar que en la ventana
+                self.draw_plane(p, x0, y0)
+            folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fotos")
+            os.makedirs(folder, exist_ok=True)
+            path = os.path.join(folder, f"nube_{self.cfg['seed']}_{int(time.time())}.png")
+            qimg.save(path)
+            print(f"foto guardada: {path}")
+            self.toast = (f"foto guardada: fotos/{os.path.basename(path)}", time.monotonic() + 2.5)
 
         def closeEvent(self, e):
-            print(f"seed={seed}")
+            print(f"seed={self.cfg['seed']}")
             super().closeEvent(e)
 
-    app = QApplication.instance() or QApplication(sys.argv[:1])
     win = Sky()
     win.show()
     app.exec()
 
 
 def main():
-    p = argparse.ArgumentParser(description="Nubes ASCII animadas")
-    p.add_argument("--seed", type=int, default=None, help="semilla")
-    p.add_argument("--density", type=float, default=0.55, help="cantidad de nubes 0.1-0.9 (def. 0.55)")
-    p.add_argument("--speed", type=float, default=1.0, help="velocidad del viento")
-    p.add_argument("--fps", type=float, default=None, help="cuadros por segundo (def. los del monitor)")
-    p.add_argument("--cols", type=int, default=180, help="letras a lo ancho de la foto (más = letra más chica)")
-    args = p.parse_args()
-
-    seed = args.seed if args.seed is not None else random.randrange(1 << 30)
-    density = max(0.05, min(0.95, args.density))
+    # toda la configuración se cambia dentro del juego, en el menú (Esc)
+    cfg = {"seed": random.randrange(1 << 30), "density": 0.55, "speed": 1.0, "cols": 180, "fps": None}
     try:
-        run_window(ValueNoise(seed), seed, density, args.speed, max(10, args.cols), args.fps)
+        run_window(cfg)
     except ImportError as e:
         sys.exit(f"falta {e.name}: .venv/bin/pip install -r requirements.txt")
 

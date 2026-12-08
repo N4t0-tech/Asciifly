@@ -12,7 +12,7 @@ Un cielo infinito de nubes hechas con letras ASCII, que recorres manejando un av
 
 - Nubes generadas con ruido (value noise + fBm) que el viento empuja y que se deforman lentamente.
 - Un mapa infinito a lo ancho y de 6 pantallas de alto: cielo oscuro arriba, claro abajo.
-- Estrellas desde el 80% de altitud hacia arriba.
+- Estrellas desde el 80% de altitud hacia arriba, suelo al 0% y tormentas con lluvia y relámpagos.
 - El cielo se dibuja en la tarjeta gráfica con un shader ([wgpu](https://github.com/pygfx/wgpu-py), que en Linux corre sobre Vulkan), a tantos cuadros por segundo como tu monitor.
 - Fotos a 1080x1350 con un toque, con el avión incluido.
 
@@ -31,7 +31,6 @@ Para que las letras se vean igual que en las capturas, conviene tener instalada 
 
 ```sh
 .venv/bin/python nubes_ascii.py
-.venv/bin/python nubes_ascii.py --seed 42 --density 0.5 --speed 1.5 --cols 180
 ```
 
 | Tecla | Acción |
@@ -39,15 +38,18 @@ Para que las letras se vean igual que en las capturas, conviene tener instalada 
 | ← → | girar el avión (la primera flecha lo hace despegar) |
 | ↑ ↓ | acelerar / frenar |
 | Espacio | guardar una foto en `fotos/nube_<seed>_<hora>.png` |
-| Esc / Q | salir |
+| Esc | menú de configuración (pausa el juego) |
 
-| Opción | Qué cambia | Por defecto |
+Toda la configuración se cambia en el menú, con ↑ ↓ para elegir, ← → para cambiar y Enter para aceptar:
+
+| Opción | Qué cambia | Al empezar |
 |---|---|---|
-| `--seed` | el cielo: misma semilla, mismas nubes | al azar |
-| `--density` | cantidad de nubes, de 0.1 a 0.9 | 0.55 |
-| `--speed` | velocidad del viento | 1.0 |
-| `--cols` | letras a lo ancho de la foto (más = letra más chica) | 180 |
-| `--fps` | cuadros por segundo | los del monitor |
+| Densidad de nubes | cantidad de nubes, de 0.10 a 0.90 | 0.55 |
+| Velocidad del viento | de 0 a 3x | 1.00x |
+| Tamaño de letra | letras a lo ancho de la foto: 120 a 260 (más = letra más chica) | 180 |
+| Cuadros por segundo | los del monitor, 30, 60, 120 o 144 | los del monitor |
+| Nuevo cielo | otra semilla: otras nubes | al azar |
+| Salir del juego | | |
 
 La interfaz muestra la semilla, la velocidad y la altitud del avión. La cámara sigue al avión; al salir se imprime la semilla en la terminal.
 
