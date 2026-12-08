@@ -23,6 +23,7 @@ RAMP = " .,-~:;=+*oO#@"  # de cielo despejado a nube densa
 CELL = 0.045  # ancho de un carácter en unidades del ruido (más chico = nubes más grandes)
 MORPH = 0.06  # qué tan rápido se deforman las nubes (relativo al viento)
 PHOTO = (1080, 1350)  # tamaño de la foto (4:5 de Instagram) y proporción de la ventana
+MONO = ["DejaVu Sans Mono", "Consolas", "Menlo"]  # letra de ancho fijo de Linux, Windows y macOS
 
 
 class ValueNoise:
@@ -88,7 +89,8 @@ def glyphs(fsize):
     from PIL import Image, ImageDraw, ImageFont
 
     font = None
-    for name in ("DejaVuSansMono-Bold.ttf", "NotoSansMono-Bold.ttf", "DejaVuSansMono.ttf"):
+    # Linux, Windows (Consolas) y macOS (Menlo): tiene que ser de ancho fijo
+    for name in ("DejaVuSansMono-Bold.ttf", "NotoSansMono-Bold.ttf", "DejaVuSansMono.ttf", "consolab.ttf", "Menlo.ttc"):
         try:
             font = ImageFont.truetype(name, fsize)
             break
@@ -378,9 +380,9 @@ def run_window(cfg):
             self.menu = None  # índice de la opción elegida, o None si el menú está cerrado
             self.keys = set()
             self.last = 0.0
-            self.hud_font = QFont("DejaVu Sans Mono")
+            self.hud_font = QFont(MONO)
             self.hud_font.setPixelSize(13)
-            self.menu_font = QFont("DejaVu Sans Mono")
+            self.menu_font = QFont(MONO)
             self.menu_font.setPixelSize(16)
             self.toast = ("", 0.0)  # (mensaje, hasta cuándo se muestra)
             self.timer = QTimer(self)
@@ -397,7 +399,7 @@ def run_window(cfg):
             self.gpu = GpuSky(self.noise, self.fsize, c["density"], c["cols"])
             self.cw, self.ch = self.gpu.cw, self.gpu.ch
             self.step_t = CELL * 70 / c["cols"]  # tiempo que tarda el viento en correr una letra
-            self.font_ = QFont("DejaVu Sans Mono")
+            self.font_ = QFont(MONO)
             self.font_.setPixelSize(self.fsize)
             self.font_.setBold(True)
             self.trail_img = None
@@ -648,7 +650,9 @@ def run_window(cfg):
             qimg = qimg.convertToFormat(QImage.Format_RGB888)
             with QPainter(qimg) as p:  # el avión, en el mismo lugar que en la ventana
                 self.draw_plane(p, x0, y0)
-            folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fotos")
+            # junto al .exe si es la versión empaquetada (PyInstaller), si no junto al script
+            here = sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__)
+            folder = os.path.join(os.path.dirname(here), "fotos")
             os.makedirs(folder, exist_ok=True)
             path = os.path.join(folder, f"nube_{self.cfg['seed']}_{int(time.time())}.png")
             qimg.save(path)
