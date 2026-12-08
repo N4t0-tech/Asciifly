@@ -182,7 +182,9 @@ fn storm(col: i32, row: i32) -> f32 {{
 fn cloud(col: i32, row: i32) -> i32 {{
     let X = f32(col) * u.zoom * CELL;
     let Y = f32(row) * u.zoom * 0.09;  // las letras son el doble de altas que anchas
-    let fade = 1.0 - (f32(row) / max(1.0, u.map_rows - 1.0)) * 0.35;  // menos nube abajo
+    let low = f32(row) / max(1.0, u.map_rows - 1.0);  // 0 arriba .. 1 en el suelo
+    // menos nube abajo, y del 10% de altitud al suelo se van difuminando hasta desaparecer
+    let fade = (1.0 - low * 0.35) * smoothstep(0.0, 0.1, 1.0 - low);
     // deformación lenta: un ruido grande empuja la nube de a poco
     let wx = noise(X * 0.4 + u.m, Y * 0.4 + 37.0) - 0.5;
     let wy = noise(X * 0.4 + 71.0, Y * 0.4 + u.m) - 0.5;
