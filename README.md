@@ -2,11 +2,11 @@
 
 Un cielo infinito de nubes hechas con letras ASCII, que recorres manejando un avioncito. Pensado para sacar fotos de las nubes y subirlas a Instagram (4:5, 1080x1350).
 
-```
-            .,-~:;=+*oO#@@#Oo*+=;:~-,.          \
-     .,-~:;=+*oO#@@@@@@@@@@@#Oo*+=;:~-,.      =--=>
-  .,-~:;=+*oO#@@@@@@@@@@@@@@@@@@#Oo*+=;:~-,.    /
-```
+<p align="center">
+  <img src="docs/estela.png" width="32%" alt="El avión dejando una estela en curva entre las nubes">
+  <img src="docs/tormenta.png" width="32%" alt="Una tormenta con nubes oscuras y lluvia">
+  <img src="docs/estrellas.png" width="32%" alt="El cielo alto con estrellas">
+</p>
 
 ## Qué hace
 
