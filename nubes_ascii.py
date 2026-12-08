@@ -227,6 +227,7 @@ def paint_map_fast(t, density, origin, w, h, cols, fsize, map_rows, pool, parts)
     return T[sky, lv, shade].transpose(0, 2, 1, 3, 4).reshape(h * ch, w * cw, 3)
 
 
+TRAIL_LIFE = 2.5  # segundos que dura la estela
 PLANE = ["  \\", "=--=>", "  /"]  # avioncito visto desde arriba, mirando a la derecha; se gira al dibujarlo
 
 
@@ -274,6 +275,7 @@ def run_window(noise, seed, density, speed, cols, fps):
             self.shown = None  # último pedazo listo: (clave, imagen)
             self.plane = None  # [x, y en el mapa, rumbo en radianes, velocidad px/s]
             self.intro_x = None  # al despegar: x en pantalla mientras entra solo hasta el centro
+            self.trail = []  # estela al acelerar: (x, y en el mapa, momento en que se dejó)
             self.keys = set()
             self.last = 0.0
             self.font_ = QFont("DejaVu Sans Mono")
@@ -413,12 +415,30 @@ def run_window(noise, seed, density, speed, cols, fps):
             self.pan[1] = y - H / 2
             self.dir = (round(math.cos(a)), round(math.sin(a)))  # calcular antes hacia donde vuela
             self.plane = [x, y, a, v]
+            # estela: dos líneas desde la punta de las alas mientras aceleras; se desvanece
+            self.trail = [t for t in self.trail if el - t[2] < TRAIL_LIFE]
+            if Qt.Key_Up in k:
+                ca, sa = math.cos(a), math.sin(a)
+                for side in (-1, 1):
+                    lx, ly = -0.5 * cw * 1.3, side * 1.3 * ch * 1.3  # punta del ala, sin girar
+                    tx, ty = x + lx * ca - ly * sa, y + lx * sa + ly * ca
+                    last = next((t for t in reversed(self.trail) if t[3] == side), None)
+                    if last is None or math.hypot(tx - last[0], ty - last[1]) >= cw:
+                        self.trail.append((tx, ty, el, side))
 
         def draw_plane(self, p, px, py):
             import math
 
             if self.plane is None:
                 return
+            el = time.monotonic() - self.start
+            p.save()
+            p.setFont(self.font_)
+            for tx, ty, t0, _ in self.trail:
+                age = (el - t0) / TRAIL_LIFE  # 0 recién hecha .. 1 desaparece
+                p.setPen(QColor(255, 255, 255, round(230 * (1 - age))))
+                p.drawText(round(tx - px - cw / 2), round(ty - py + ch * 0.3), "=" if age < 0.25 else "-" if age < 0.6 else ".")
+            p.restore()
             x, y, a, _ = self.plane
             path = QPainterPath()
             for i, line in enumerate(PLANE):
