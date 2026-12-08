@@ -99,12 +99,12 @@ class Plane:
             self.y -= 2
 
     def _update_shots(self, k, el, dt, cruise):
-        """Balas: salen de la nariz, en línea recta, más rápido que el avión."""
+        """Balas: salen de la nariz, en línea recta, más rápido que el avión (solo en el aire)."""
         self.shots = [b for b in self.shots if el - b[3] < SHOT_LIFE]
         for b in self.shots:
             b[0] += math.cos(b[2]) * b[4] * dt
             b[1] += math.sin(b[2]) * b[4] * dt
-        if Qt.Key_X in k and el - self.last_shot >= SHOT_EVERY:
+        if Qt.Key_X in k and not self.landed and el - self.last_shot >= SHOT_EVERY:
             nose = 2.5 * self.cw * SCALE
             self.shots.append([self.x + math.cos(self.a) * nose, self.y + math.sin(self.a) * nose,
                                self.a, el, self.v + 6 * cruise])
@@ -131,7 +131,7 @@ class Plane:
             return
         self._draw_trail(p, px, py, el)
         self._draw_shots(p, px, py)
-        if sight and self.intro_x is None:
+        if sight and self.intro_x is None and not self.landed:  # en tierra no dispara
             self._draw_sight(p, px, py)
         self._draw_body(p, px, py)
 
