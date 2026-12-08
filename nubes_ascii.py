@@ -97,11 +97,11 @@ def levels(noise, w, h, t, density, zoom, origin, map_rows):
 
 
 def ground_top(noise, cols, zoom, map_rows):
-    """Fila del mapa donde empieza el suelo en cada columna: colinas suaves de ~2 pantallas
-    de ancho, de 1.5% a 5% del alto del mapa."""
+    """Fila del mapa donde empieza el suelo en cada columna: lomas bajas de ~2 pantallas
+    de ancho, solo en el último 0.5% del mapa (lo que la interfaz muestra como alt 0%)."""
     c = np.asarray(cols, dtype=float) * zoom * CELL * 0.25
     v = noise.fbm(c, np.full_like(c, 913.7), octaves=3)
-    return np.floor(map_rows * (1 - 0.015 - 0.035 * np.clip((v - 0.25) / 0.5, 0, 1)))
+    return np.floor(map_rows * (1 - 0.002 - 0.003 * np.clip((v - 0.25) / 0.5, 0, 1)))
 
 
 SKY_TOP, SKY_BOT = np.array([14, 62, 128]), np.array([120, 180, 230])  # degradado del cielo
@@ -395,7 +395,7 @@ def run_window(noise, seed, density, speed, cols, fps):
             if self.plane:
                 x, y, _, v = self.plane
                 info.append(f"vel   {v / (self.width() / 9):.1f}x")
-                info.append(f"alt   {100 * (1 - y / (self.map_rows() * ch)):.0f}%")
+                info.append(f"alt   {int(100 * (1 - y / (self.map_rows() * ch)))}%")  # truncado: 0% = en el suelo
             box(info, 12, 12)
             keys = ["← →  girar   ↑ ↓  acelerar / frenar", "Espacio  foto   Esc  salir"]
             if not self.plane:
