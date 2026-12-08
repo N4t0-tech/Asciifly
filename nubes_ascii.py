@@ -441,10 +441,12 @@ def run_window(noise, seed, density, speed, cols, fps):
                 qimg = QImage(img.data, PHOTO[0], PHOTO[1], img.strides[0], QImage.Format_RGB888)
                 with QPainter(qimg) as p:  # el avión, en el mismo lugar que en la ventana
                     self.draw_plane(p, cx * cw, cy * ch)
-                path = f"nube_{seed}_{int(time.time())}.png"
+                folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fotos")
+                os.makedirs(folder, exist_ok=True)
+                path = os.path.join(folder, f"nube_{seed}_{int(time.time())}.png")
                 qimg.save(path)
                 print(f"foto guardada: {path}")
-                self.toast = (f"foto guardada: {path}", time.monotonic() + 2.5)
+                self.toast = (f"foto guardada: fotos/{os.path.basename(path)}", time.monotonic() + 2.5)
 
         def closeEvent(self, e):
             self.pool.shutdown(wait=False, cancel_futures=True)

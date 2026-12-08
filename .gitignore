@@ -3,7 +3,7 @@ __pycache__/
 .venv/
 
 # fotos que saca la ventana con Espacio
-nube_*.png
+fotos/
 
 # notas locales para Claude Code
 CLAUDE.md

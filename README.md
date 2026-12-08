@@ -37,7 +37,7 @@ python3 nubes_ascii.py --seed 42 --density 0.5 --speed 1.5 --cols 180
 |---|---|
 | ← → | girar el avión (la primera flecha lo hace despegar) |
 | ↑ ↓ | acelerar / frenar |
-| Espacio | guardar una foto `nube_<seed>_<hora>.png` |
+| Espacio | guardar una foto en `fotos/nube_<seed>_<hora>.png` |
 | Esc / Q | salir |
 
 | Opción | Qué cambia | Por defecto |
