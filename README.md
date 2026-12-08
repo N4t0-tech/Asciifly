@@ -52,4 +52,4 @@ La interfaz muestra la semilla, la velocidad y la altitud del avión. La cámara
 
 ## Contribuir
 
-Los commits siguen [Conventional Commits](https://www.conventionalcommits.org/es/) en español, por ejemplo `feat(avion): agregar estrellas`. Las reglas completas están en `CLAUDE.md`.
+Los commits siguen [Conventional Commits](https://www.conventionalcommits.org/es/) en español, por ejemplo `feat(avion): agregar estrellas`, sin líneas `Co-Authored-By`.
