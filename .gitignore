@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.venv/
+
+# fotos que saca la ventana con Espacio
+nube_*.png
