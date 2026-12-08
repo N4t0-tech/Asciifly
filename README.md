@@ -13,15 +13,16 @@ Un cielo infinito de nubes hechas con letras ASCII, que recorres manejando un av
 - Nubes generadas con ruido (value noise + fBm) que el viento empuja y que se deforman lentamente.
 - Un mapa infinito a lo ancho y de 6 pantallas de alto: cielo oscuro arriba, claro abajo.
 - Estrellas desde el 80% de altitud hacia arriba.
-- Animación a 60 fps en una ventana (PySide6); el cálculo pesado corre en varios procesos.
+- El cielo se dibuja en la tarjeta gráfica con un shader ([wgpu](https://github.com/pygfx/wgpu-py), que en Linux corre sobre Vulkan), a tantos cuadros por segundo como tu monitor.
 - Fotos a 1080x1350 con un toque, con el avión incluido.
 
 ## Instalación
 
-Requiere Python 3.10 o más nuevo.
+Requiere Python 3.10 o más nuevo y una tarjeta gráfica con Vulkan (en Linux) o Metal / DirectX 12.
 
 ```sh
-pip install -r requirements.txt
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
 ```
 
 Para que las letras se vean igual que en las capturas, conviene tener instalada la fuente DejaVu Sans Mono.
@@ -29,8 +30,8 @@ Para que las letras se vean igual que en las capturas, conviene tener instalada 
 ## Uso
 
 ```sh
-python3 nubes_ascii.py
-python3 nubes_ascii.py --seed 42 --density 0.5 --speed 1.5 --cols 180
+.venv/bin/python nubes_ascii.py
+.venv/bin/python nubes_ascii.py --seed 42 --density 0.5 --speed 1.5 --cols 180
 ```
 
 | Tecla | Acción |
@@ -46,7 +47,7 @@ python3 nubes_ascii.py --seed 42 --density 0.5 --speed 1.5 --cols 180
 | `--density` | cantidad de nubes, de 0.1 a 0.9 | 0.55 |
 | `--speed` | velocidad del viento | 1.0 |
 | `--cols` | letras a lo ancho de la foto (más = letra más chica) | 180 |
-| `--fps` | cuadros por segundo | 60 |
+| `--fps` | cuadros por segundo | los del monitor |
 
 La interfaz muestra la semilla, la velocidad y la altitud del avión. La cámara sigue al avión; al salir se imprime la semilla en la terminal.
 

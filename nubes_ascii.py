@@ -3,11 +3,12 @@
 nubes_ascii.py - Cielo de nubes ASCII animadas en una ventana, con un avioncito.
 
 Usa ruido de valor (value noise) con varias octavas (fBm) para formar
-nubes que se mueven con el viento.
+nubes que se mueven con el viento. El cielo se dibuja en la tarjeta gráfica con un
+shader (wgpu, que en Linux corre sobre Vulkan).
 
 Uso:
-  python3 nubes_ascii.py
-  python3 nubes_ascii.py --seed 42 --density 0.5 --speed 1.5 --cols 180
+  .venv/bin/python nubes_ascii.py
+  .venv/bin/python nubes_ascii.py --seed 42 --density 0.5 --speed 1.5 --cols 180
 Flechas: manejar el avión (la cámara lo sigue) · Espacio: foto 1080x1350 · Esc: salir
 """
 
@@ -64,41 +65,10 @@ class ValueNoise:
         return total / norm
 
 
-def levels(noise, w, h, t, density, zoom, origin, map_rows):
-    """Matriz h x w con el nivel (índice en RAMP) de cada celda.
-
-    zoom achica los caracteres sin cambiar el tamaño de las nubes.
-    origin: (columna, fila) del mapa en la esquina. map_rows: alto total del mapa en
-    filas (para que el suelo quede abajo del mapa)."""
-    cover = 1.0 - density  # umbral: más densidad = más nube
-    n = len(RAMP) - 1
-    y, x = np.mgrid[0:h, 0:w]
-    m = t * MORPH
-    x = (x + origin[0]) * zoom
-    y = y + origin[1]
-    # un poco menos de nube cerca del suelo
-    fade = 1.0 - (y / max(1, map_rows - 1)) * 0.35
-    # y escala el doble porque los caracteres son más altos que anchos
-    X, Y = x * CELL, y * zoom * 0.09
-    # deformación lenta: un campo de ruido suave y grande empuja la nube de a poco,
-    # así se estira e infla por partes en vez de cambiar de golpe
-    wx = noise.noise(X * 0.4 + m, Y * 0.4 + 37.0) - 0.5
-    wy = noise.noise(X * 0.4 + 71.0, Y * 0.4 + m) - 0.5
-    # con letra chica (zoom < 0.8) cabe una quinta octava de textura fina, que da
-    # variedad dentro de la nube (con letra grande serían detalles de ~1 carácter: ruido)
-    v = noise.fbm(X + wx * 1.2, Y + wy * 1.2, octaves=5 if zoom < 0.8 else 4)
-    v = np.maximum(v - cover, 0.0) / (1.0 - cover)
-    lv = (np.minimum(1.0, v * 2.2 * fade) * n).astype(int)
-    # suelo: tapa las nubes; capa de pasto, pasto con tierra y tierra
-    top = ground_top(noise, origin[0] + np.arange(w), zoom, map_rows)
-    depth = y - top[None, :]
-    g = len(RAMP) + len(STARS) + np.where(depth < 1, 0, np.where(depth < 3, 1, 2))
-    return np.where(depth >= 0, g, lv)
-
-
 def ground_top(noise, cols, zoom, map_rows):
     """Fila del mapa donde empieza el suelo en cada columna: lomas bajas de ~2 pantallas
-    de ancho, solo en el último 0.5% del mapa (lo que la interfaz muestra como alt 0%)."""
+    de ancho, solo en el último 0.5% del mapa (lo que la interfaz muestra como alt 0%).
+    Igual que ground_top del shader; acá solo para que el avión no lo atraviese."""
     c = np.asarray(cols, dtype=float) * zoom * CELL * 0.25
     v = noise.fbm(c, np.full_like(c, 913.7), octaves=3)
     return np.floor(map_rows * (1 - 0.002 - 0.003 * np.clip((v - 0.25) / 0.5, 0, 1)))
@@ -106,24 +76,12 @@ def ground_top(noise, cols, zoom, map_rows):
 
 SKY_TOP, SKY_BOT = np.array([14, 62, 128]), np.array([120, 180, 230])  # degradado del cielo
 SHADOW = np.array([90, 100, 125])  # gris azulado de la base de la nube
-# letras extra, después de RAMP en la tabla: estrellas y suelo, con color fijo (sin sombra);
-# las del suelo además con fondo propio en vez de cielo
+# letras extra, después de RAMP en el atlas: estrellas y suelo (pasto, pasto con tierra, tierra)
 STARS, GROUND = ".+*", "^#%"
 EXTRA = STARS + GROUND
-EXTRA_FG = np.array([[255, 244, 200]] * len(STARS) + [[130, 210, 90], [80, 150, 60], [140, 105, 70]])
-EXTRA_BG = np.array([[0, 0, 0]] * len(STARS) + [[45, 100, 45], [40, 80, 40], [80, 58, 40]])
-EXTRA_HAS_BG = np.array([False] * len(STARS) + [True] * len(GROUND))
-
-
-def stars(origin, w, h, map_rows):
-    """Por celda, el índice de letra de una estrella (0 = ninguna). Solo del 80% de altura
-    hacia arriba, cada vez más; fijas en el mapa (salen de un hash de la celda)."""
-    r = origin[1] + np.arange(h)[:, None]
-    c = origin[0] + np.arange(w)[None, :]
-    hsh = (((c * 73856093) ^ (r * 19349663)) * 2654435761) & 0xFFFFFF
-    alt = 1 - (r + 0.5) / map_rows
-    p = np.where(alt >= 0.8, 0.01 + 0.04 * np.minimum(1, (alt - 0.8) / 0.2), 0)
-    return np.where(hsh < p * 0x1000000, len(RAMP) + hsh % len(STARS), 0)
+STAR = (255, 244, 200)
+GROUND_FG = ((130, 210, 90), (80, 150, 60), (140, 105, 70))
+GROUND_BG = ((45, 100, 45), (40, 80, 40), (80, 58, 40))  # el suelo tapa el cielo
 
 
 @functools.lru_cache(maxsize=4)
@@ -155,105 +113,184 @@ def letter_size(cols, W=1080):
     return max(6, round(W / cols / 0.6))  # monoespaciada: ancho ≈ 0.6 * tamaño
 
 
-def compose(region, lv, G):
-    """Pinta las letras de lv sobre region (el cielo, float32, alto x ancho x 3), en el lugar.
-    lv puede traer letras de EXTRA (índices después de RAMP)."""
-    _, ch, cw = G.shape
-    h, w = lv.shape
-    n = len(RAMP) - 1
-    extra = lv > n
-    e = np.where(extra, lv - n - 1, 0)
-    cloud = np.where(extra, 0, lv)
-    g = 170 + 85 * cloud / n  # gris -> blanco
-    base = np.stack([g, g, np.minimum(255, g + 8)], axis=-1)
-    # luz desde arriba: más nube encima que debajo = parte de abajo, en sombra
-    pad = np.pad(cloud, ((1, 1), (0, 0)))
-    k = np.clip((pad[:-2] - pad[2:]) / n * 2.5, 0.0, 0.75)[..., None]
-    color = (base + (SHADOW - base) * k).astype(np.float32)
-    color[extra] = EXTRA_FG[e[extra]]
-    # fondo propio (suelo) en vez de cielo
-    up = lambda a: np.repeat(np.repeat(a, ch, axis=0), cw, axis=1)
-    has_bg = extra & EXTRA_HAS_BG[e]
-    region[:] = np.where(up(has_bg)[..., None], up(EXTRA_BG[e]).astype(np.float32), region)
-
-    # mosaico: la máscara de cada letra, pintada con el color de su celda
-    A = G[lv].transpose(0, 2, 1, 3).reshape(h * ch, w * cw, 1)
-    C = np.repeat(np.repeat(color, ch, axis=0), cw, axis=1)
-    region += A * (C - region)
+def _vec3(c):
+    return f"vec3<f32>({c[0]:.1f}, {c[1]:.1f}, {c[2]:.1f})"
 
 
-def paint_map(noise, t, density, origin, w, h, cols, fsize, map_rows):
-    """Un pedazo del mapa: w x h letras desde origin (columna, fila), con el cielo
-    oscuro arriba del mapa y claro abajo (así al correr la imagen el cielo no salta)."""
-    G = glyphs(fsize)
-    _, ch, cw = G.shape
-    k = (origin[1] * ch + np.arange(h * ch, dtype=np.float32)) / (map_rows * ch)
-    sky = (SKY_TOP + (SKY_BOT - SKY_TOP) * np.clip(k, 0, 1)[:, None]).astype(np.float32)
-    img = np.repeat(sky[:, None, :], w * cw, axis=1)
-    lv = levels(noise, w, h, t, density, zoom=70 / cols, origin=origin, map_rows=map_rows)
-    lv = np.where(lv == 0, stars(origin, w, h, map_rows), lv)
-    compose(img, lv, G)
-    return np.round(img).astype(np.uint8)
+# Shader WGSL: hace por píxel lo mismo que hacía numpy por celda. Cada píxel calcula el
+# nivel de nube de su letra (y de las letras de arriba y abajo, para la sombra).
+SHADER = f"""
+struct U {{ ox: i32, oy: i32, fx: f32, fy: f32, cw: f32, ch: f32, zoom: f32, cover: f32,
+           m: f32, map_rows: f32, octaves: i32, pad: i32 }};
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var table: texture_2d<f32>;  // 257x257 valores del ruido
+@group(0) @binding(2) var atlas: texture_2d<f32>;  // las letras, una al lado de la otra
+
+const CELL: f32 = {CELL};
+const N: i32 = {len(RAMP) - 1};
+const NR: i32 = {len(RAMP)};
+const NS: u32 = {len(STARS)}u;
+
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {{
+    let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));  // un triángulo que cubre todo
+    return vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
+}}
+
+fn T(ix: i32, iy: i32) -> f32 {{ return textureLoad(table, vec2<i32>(iy, ix), 0).r; }}
+fn smooth5(t: f32) -> f32 {{ return t * t * t * (t * (t * 6.0 - 15.0) + 10.0); }}
+
+fn noise(x: f32, y: f32) -> f32 {{
+    let fx = floor(x); let fy = floor(y);
+    let su = smooth5(x - fx); let sv = smooth5(y - fy);
+    let ix = i32(fx) & 255; let iy = i32(fy) & 255;
+    let a = T(ix, iy); let b = T(ix + 1, iy); let c = T(ix, iy + 1); let d = T(ix + 1, iy + 1);
+    let top = a + (b - a) * su; let bot = c + (d - c) * su;
+    return top + (bot - top) * sv;
+}}
+
+fn fbm(x: f32, y: f32, oct: i32) -> f32 {{
+    var total = 0.0; var amp = 1.0; var freq = 1.0; var norm = 0.0;
+    for (var k = 0; k < oct; k++) {{
+        total += noise(x * freq, y * freq) * amp; norm += amp; amp *= 0.5; freq *= 2.0;
+    }}
+    return total / norm;
+}}
+
+fn ground_top(col: i32) -> f32 {{
+    let g = fbm(f32(col) * u.zoom * CELL * 0.25, 913.7, 3);
+    return floor(u.map_rows * (1.0 - 0.002 - 0.003 * clamp((g - 0.25) / 0.5, 0.0, 1.0)));
+}}
+
+// nivel de nube (índice en RAMP) de una letra del mapa
+fn cloud(col: i32, row: i32) -> i32 {{
+    let X = f32(col) * u.zoom * CELL;
+    let Y = f32(row) * u.zoom * 0.09;  // las letras son el doble de altas que anchas
+    let fade = 1.0 - (f32(row) / max(1.0, u.map_rows - 1.0)) * 0.35;  // menos nube abajo
+    // deformación lenta: un ruido grande empuja la nube de a poco
+    let wx = noise(X * 0.4 + u.m, Y * 0.4 + 37.0) - 0.5;
+    let wy = noise(X * 0.4 + 71.0, Y * 0.4 + u.m) - 0.5;
+    var v = fbm(X + wx * 1.2, Y + wy * 1.2, u.octaves);
+    v = max(v - u.cover, 0.0) / (1.0 - u.cover);
+    return i32(min(1.0, v * 2.2 * fade) * f32(N));
+}}
+
+@fragment fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
+    let cs = vec2<f32>(u.cw, u.ch);
+    let gp = vec2<f32>(u.fx, u.fy) + floor(pos.xy);  // píxel desde la esquina de la letra de origen
+    let cell = floor(gp / cs);
+    let inner = vec2<i32>(gp - cell * cs);
+    let col = u.ox + i32(cell.x);
+    let row = u.oy + i32(cell.y);
+    let k = clamp((f32(u.oy) * u.ch + gp.y) / (u.map_rows * u.ch), 0.0, 1.0);
+    let sky = {_vec3(SKY_TOP)} + ({_vec3(SKY_BOT)} - {_vec3(SKY_TOP)}) * k;
+    var bg = sky;
+    var fg = sky;
+    var idx = 0;
+    let top = ground_top(col);
+    if (f32(row) >= top) {{
+        var g = 0;
+        if (f32(row) - top >= 1.0) {{ g = 1; }}
+        if (f32(row) - top >= 3.0) {{ g = 2; }}
+        var gfg = array<vec3<f32>, 3>({", ".join(_vec3(c) for c in GROUND_FG)});
+        var gbg = array<vec3<f32>, 3>({", ".join(_vec3(c) for c in GROUND_BG)});
+        idx = NR + i32(NS) + g; fg = gfg[g]; bg = gbg[g];
+    }} else {{
+        let lv = cloud(col, row);
+        if (lv == 0) {{
+            // estrellas: fijas en el mapa (hash de la celda), del 80% de altura hacia arriba
+            let h = ((bitcast<u32>(col) * 73856093u) ^ (bitcast<u32>(row) * 19349663u)) * 2654435761u & 0xFFFFFFu;
+            let alt = 1.0 - (f32(row) + 0.5) / u.map_rows;
+            if (alt >= 0.8 && f32(h) < (0.01 + 0.04 * min(1.0, (alt - 0.8) / 0.2)) * 16777216.0) {{
+                idx = NR + i32(h % NS); fg = {_vec3(STAR)};
+            }}
+        }} else {{
+            // luz desde arriba: más nube encima que debajo = base de la nube, en sombra
+            var above = 0; var below = 0;
+            if (f32(row - 1) < top) {{ above = cloud(col, row - 1); }}
+            if (f32(row + 1) < top) {{ below = cloud(col, row + 1); }}
+            let g = 170.0 + 85.0 * f32(lv) / f32(N);
+            let base = vec3<f32>(g, g, min(255.0, g + 8.0));
+            let sh = clamp(f32(above - below) / f32(N) * 2.5, 0.0, 0.75);
+            fg = base + ({_vec3(SHADOW)} - base) * sh;
+            idx = lv;
+        }}
+    }}
+    let a = textureLoad(atlas, vec2<i32>(idx * i32(u.cw) + inner.x, inner.y), 0).r;
+    return vec4<f32>((bg * (1.0 - a) + fg * a) / 255.0, 1.0);
+}}
+"""
 
 
-# --- versión rápida para la ventana -------------------------------------------------
-SKY_STEPS, SHADE_STEPS = 128, 8  # cielo y sombra en escalones (no se notan) para usar una tabla
-_WORKER_NOISE = None
+class GpuSky:
+    """El cielo dibujado en la tarjeta gráfica con wgpu (en Linux, sobre Vulkan)."""
 
+    def __init__(self, noise, fsize, density, cols):
+        import wgpu
 
-def _init_worker(seed):
-    global _WORKER_NOISE
-    _WORKER_NOISE = ValueNoise(seed)
+        self.wgpu = wgpu
+        adapter = wgpu.gpu.request_adapter_sync(power_preference="high-performance")
+        self.dev = dev = adapter.request_device_sync()
+        G = glyphs(fsize)
+        L, self.ch, self.cw = G.shape
+        self.zoom, self.cover = 70 / cols, 1.0 - density
+        self.octaves = 5 if self.zoom < 0.8 else 4  # con letra chica cabe una octava más de detalle
 
+        def texture(data, fmt, bpp):
+            h, w = data.shape
+            tex = dev.create_texture(size=(w, h, 1), format=fmt,
+                                     usage=wgpu.TextureUsage.TEXTURE_BINDING | wgpu.TextureUsage.COPY_DST)
+            dev.queue.write_texture({"texture": tex}, np.ascontiguousarray(data),
+                                    {"bytes_per_row": w * bpp}, (w, h, 1))
+            return tex
 
-def _levels_job(args):
-    return levels(_WORKER_NOISE, *args)
+        table = texture(noise.table.astype(np.float32).reshape(257, 257), wgpu.TextureFormat.r32float, 4)
+        atlas = np.round(G * 255).astype(np.uint8).transpose(1, 0, 2).reshape(self.ch, L * self.cw)
+        atlas = texture(atlas, wgpu.TextureFormat.r8unorm, 1)
+        module = dev.create_shader_module(code=SHADER)
+        self.pipe = dev.create_render_pipeline(
+            layout="auto",
+            vertex={"module": module, "entry_point": "vs"},
+            fragment={"module": module, "entry_point": "fs",
+                      "targets": [{"format": wgpu.TextureFormat.rgba8unorm}]},
+            primitive={"topology": wgpu.PrimitiveTopology.triangle_list},
+        )
+        self.ubuf = dev.create_buffer(size=48, usage=wgpu.BufferUsage.UNIFORM | wgpu.BufferUsage.COPY_DST)
+        self.bind = dev.create_bind_group(layout=self.pipe.get_bind_group_layout(0), entries=[
+            {"binding": 0, "resource": {"buffer": self.ubuf}},
+            {"binding": 1, "resource": table.create_view()},
+            {"binding": 2, "resource": atlas.create_view()},
+        ])
+        self.targets = {}  # una textura de salida por tamaño (ventana, foto)
 
+    def render(self, px, py, w, h, t, map_rows):
+        """Imagen RGBA (h x w x 4, uint8) del mapa desde el píxel (px, py)."""
+        import struct
 
-@functools.lru_cache(maxsize=2)
-def tiles(fsize):
-    """Tabla con cada letra ya pintada sobre cada tono de cielo, con cada sombra:
-    (SKY_STEPS, letras, SHADE_STEPS, alto, ancho, 3) uint8. Pintar = solo copiar.
-    Las letras de EXTRA van siempre con su color, sin sombra (y el suelo con su fondo)."""
-    A = glyphs(fsize)[None, :, None, :, :, None]  # 1, letra, 1, alto, ancho, 1
-    q = np.linspace(0, 1, SKY_STEPS)[:, None]
-    sky = (SKY_TOP + (SKY_BOT - SKY_TOP) * q)[:, None, None, None, None, :]
-    n = len(RAMP) - 1
-    g = 170 + 85 * np.arange(n + 1) / n
-    base = np.stack([g, g, np.minimum(255, g + 8)], axis=-1)[:, None, :]  # letra, 1, 3
-    k = np.linspace(0, 0.75, SHADE_STEPS)[None, :, None]
-    color = base + (SHADOW - base) * k
-    color = np.concatenate([color, np.broadcast_to(EXTRA_FG[:, None], (len(EXTRA), SHADE_STEPS, 3))])
-    color = color[None, :, :, None, None, :]
-    bg = np.broadcast_to(sky, (SKY_STEPS, len(RAMP) + len(EXTRA), 1, 1, 1, 3)).copy()
-    for i in np.flatnonzero(EXTRA_HAS_BG):
-        bg[:, len(RAMP) + i] = EXTRA_BG[i]
-    return np.round(bg * (1 - A) + color * A).astype(np.uint8)
-
-
-def paint_map_fast(t, density, origin, w, h, cols, fsize, map_rows, pool, parts):
-    """Como paint_map pero mucho más rápido: los niveles se calculan por franjas en
-    varios procesos y el dibujo es copiar letras ya pintadas de la tabla `tiles`."""
-    zoom = 70 / cols
-    # una fila de más arriba y abajo: la sombra mira la fila vecina, también en los bordes
-    rows = np.linspace(0, h + 2, parts + 1).astype(int)
-    jobs = [(w, r1 - r0, t, density, zoom, (origin[0], origin[1] - 1 + r0), map_rows)
-            for r0, r1 in zip(rows[:-1], rows[1:])]
-    lv = np.vstack(list(pool.map(_levels_job, jobs)))
-    n = len(RAMP) - 1
-    st = stars(origin, w, h, map_rows)
-    cloud = np.where(lv > n, 0, lv)
-    shade = np.clip((cloud[:-2] - cloud[2:]) / n * 2.5, 0.0, 0.75)
-    shade = np.round(shade / 0.75 * (SHADE_STEPS - 1)).astype(int)
-    lv = lv[1:-1]
-    shade[lv > n] = 0
-    lv = np.where(lv == 0, st, lv)
-    T = tiles(fsize)
-    ch, cw = T.shape[3:5]
-    # cielo según la fila en el mapa (oscuro arriba, claro abajo)
-    k = (origin[1] + np.arange(h) + 0.5) / map_rows
-    sky = np.round(np.clip(k, 0, 1) * (SKY_STEPS - 1)).astype(int)[:, None]
-    return T[sky, lv, shade].transpose(0, 2, 1, 3, 4).reshape(h * ch, w * cw, 3)
+        wgpu = self.wgpu
+        px, py = int(np.floor(px)), int(np.floor(py))
+        ox, oy = px // self.cw, py // self.ch
+        self.dev.queue.write_buffer(self.ubuf, 0, struct.pack(
+            "<iiffffffffii", ox, oy, px - ox * self.cw, py - oy * self.ch, self.cw, self.ch,
+            self.zoom, self.cover, t * MORPH, map_rows, self.octaves, 0))
+        if (w, h) not in self.targets:
+            self.targets[(w, h)] = self.dev.create_texture(
+                size=(w, h, 1), format=wgpu.TextureFormat.rgba8unorm,
+                usage=wgpu.TextureUsage.RENDER_ATTACHMENT | wgpu.TextureUsage.COPY_SRC)
+        tex = self.targets[(w, h)]
+        enc = self.dev.create_command_encoder()
+        rp = enc.begin_render_pass(color_attachments=[{
+            "view": tex.create_view(), "load_op": wgpu.LoadOp.clear,
+            "store_op": wgpu.StoreOp.store, "clear_value": (0, 0, 0, 1)}])
+        rp.set_pipeline(self.pipe)
+        rp.set_bind_group(0, self.bind)
+        rp.draw(3)
+        rp.end()
+        self.dev.queue.submit([enc.finish()])
+        # shortcut: se trae la imagen de vuelta para pintar encima con QPainter (avión, interfaz);
+        # cuesta ~1-2 ms por cuadro, si molesta, presentar directo en la ventana con rendercanvas
+        data = self.dev.queue.read_texture({"texture": tex}, {"bytes_per_row": w * 4, "rows_per_image": h},
+                                           (w, h, 1))
+        return np.frombuffer(data, np.uint8).reshape(h, w, 4)
 
 
 TRAIL_LIFE = 2.5  # segundos que dura la estela
@@ -264,10 +301,7 @@ def run_window(noise, seed, density, speed, cols, fps):
     """Animación en una ventana: un cielo enorme que recorres manejando el avioncito.
 
     El mapa es infinito a lo ancho y MAP_SCREENS pantallas de alto (arriba cielo oscuro,
-    abajo el horizonte). La nube se corre de a píxel, no de a letra."""
-    import multiprocessing
-    from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
-
+    abajo el suelo). El cielo lo dibuja la tarjeta gráfica en cada cuadro."""
     from PySide6.QtCore import Qt, QTimer
     from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen
     from PySide6.QtWidgets import QApplication, QWidget
@@ -276,17 +310,8 @@ def run_window(noise, seed, density, speed, cols, fps):
     step_t = CELL * 70 / cols  # tiempo que tarda el viento en correr una letra
     # letra y nubes del mismo tamaño que en la foto de 1080 de ancho
     fsize = letter_size(cols)
-    _, ch, cw = glyphs(fsize).shape
-    # se calcula un pedazo con M letras de margen por lado, alineado a una grilla de M:
-    # mientras la vista se mueva dentro del margen (viento o avión) solo se corre la
-    # imagen de a píxel, y el cálculo pesado pasa cada M letras, en otro hilo
-    M = 24
-    EPOCH_HZ = 2  # cada cuánto se actualiza la deformación de las nubes (veces por segundo)
-    parts = min(8, os.cpu_count() or 1)
-    # procesos (no hilos): el cálculo de ruido es muchas operaciones chicas y en hilos
-    # se estorban entre sí; "spawn" porque hacer fork con Qt abierto no es seguro
-    procs = ProcessPoolExecutor(parts, multiprocessing.get_context("spawn"),
-                                initializer=_init_worker, initargs=(seed,))
+    gpu = GpuSky(noise, fsize, density, cols)
+    ch, cw = gpu.ch, gpu.cw
 
     class Sky(QWidget):
         def __init__(self):
@@ -298,10 +323,6 @@ def run_window(noise, seed, density, speed, cols, fps):
             self.resize(min(int(hh * PHOTO[0] / PHOTO[1]), scr.width()), hh)
             self.start = time.monotonic()
             self.pan = [0.0, None]  # corrimiento de la cámara; y se ubica al mostrar (mitad del mapa)
-            self.dir = (0, 0)  # hacia dónde vuela el avión: para calcular eso antes
-            self.pool = ThreadPoolExecutor(1)  # arma los pedazos sin trabar la ventana
-            self.frames = {}
-            self.shown = None  # último pedazo listo: (clave, imagen)
             self.plane = None  # [x, y en el mapa, rumbo en radianes, velocidad px/s]
             self.intro_x = None  # al despegar: x en pantalla mientras entra solo hasta el centro
             self.trail = []  # estela al acelerar: (x, y en el mapa, momento en que se dejó)
@@ -316,7 +337,9 @@ def run_window(noise, seed, density, speed, cols, fps):
             timer = QTimer(self)
             timer.setTimerType(Qt.PreciseTimer)
             timer.timeout.connect(self.update)
-            timer.start(max(1, round(1000 / fps)))
+            # tantos cuadros por segundo como refresca el monitor (si no se pidió otra cosa)
+            hz = fps or QApplication.primaryScreen().refreshRate() or 60
+            timer.start(max(1, round(1000 / hz)))
 
         def now(self):
             return (time.monotonic() - self.start) * 0.45 * speed
@@ -335,42 +358,14 @@ def run_window(noise, seed, density, speed, cols, fps):
             self.clamp_pan()
             return self.now() / step_t * cw + self.pan[0], self.pan[1]
 
-        def piece(self, bx, by, epoch):
-            key = (bx, by, epoch, self.width(), self.height())
-            if key not in self.frames:
-                w = -(-self.width() // cw) + 3 * M
-                h = -(-self.height() // ch) + 3 * M
-                origin = (bx * M - M, by * M - M)
-                # todos los pedazos de una misma época con la misma deformación: encajan
-                t = epoch / EPOCH_HZ * 0.45 * speed
-                self.frames[key] = self.pool.submit(
-                    paint_map_fast, t, density, origin, w, h, cols, fsize,
-                    self.map_rows(), procs, parts)
-            return key, self.frames[key]
-
         def paintEvent(self, _):
             self.fly()
             px, py = self.view()
-            bx, by = int(px // (cw * M)), int(py // (ch * M))
-            epoch = int((time.monotonic() - self.start) * EPOCH_HZ)
-            key, fut = self.piece(bx, by, epoch)
-            # ya calculándose: hacia donde va el viento y hacia donde vuela el avión
-            dx, dy = self.dir
-            want = {key}
-            for nb in {(bx + 1, by), (bx + dx, by), (bx, by + dy), (bx + dx, by + dy)}:
-                want.add(self.piece(*nb, epoch)[0])
-            if fut.done() or self.shown is None:
-                self.shown = (key, fut.result())
-            # olvidar (y cancelar si no empezaron) los pedazos que ya no sirven
-            for k in [k for k in self.frames if k not in want]:
-                self.frames.pop(k).cancel()
-            (sbx, sby, *_), img = self.shown
-            # si el pedazo nuevo no está listo, se sigue mostrando el anterior (tiene margen)
-            qimg = QImage(img.data, img.shape[1], img.shape[0], img.strides[0], QImage.Format_RGB888)
+            img = gpu.render(px, py, self.width(), self.height(), self.now(), self.map_rows())
+            qimg = QImage(img.data, img.shape[1], img.shape[0], img.strides[0], QImage.Format_RGBA8888)
             with QPainter(self) as p:
-                p.fillRect(self.rect(), QColor(*SKY_BOT))
-                p.drawImage(round((sbx * M - M) * cw - px), round((sby * M - M) * ch - py), qimg)
-                self.draw_plane(p, px, py)
+                p.drawImage(0, 0, qimg)
+                self.draw_plane(p, np.floor(px), np.floor(py))
                 self.draw_hud(p, py)
 
         def draw_hud(self, p, py):
@@ -443,7 +438,6 @@ def run_window(noise, seed, density, speed, cols, fps):
             # cámara centrada en el avión (clamp_pan la frena en el borde de arriba y abajo)
             self.pan[0] = x - W / 2 - self.now() / step_t * cw
             self.pan[1] = y - H / 2
-            self.dir = (round(math.cos(a)), round(math.sin(a)))  # calcular antes hacia donde vuela
             self.plane = [x, y, a, v]
             # estela: dos líneas desde la punta de las alas mientras aceleras; se desvanece
             self.trail = [t for t in self.trail if el - t[2] < TRAIL_LIFE]
@@ -495,14 +489,13 @@ def run_window(noise, seed, density, speed, cols, fps):
             elif e.key() == Qt.Key_Space:
                 # foto de lo que se ve, a tamaño de foto, centrada en la vista
                 px, py = self.view()
-                cx = int((px + self.width() / 2 - PHOTO[0] / 2) // cw)
-                cy = int((py + self.height() / 2 - PHOTO[1] / 2) // ch)
-                img = paint_map(noise, self.now(), density, (cx, cy), -(-PHOTO[0] // cw),
-                                -(-PHOTO[1] // ch), cols, fsize, self.map_rows())
-                img = np.ascontiguousarray(img[:PHOTO[1], :PHOTO[0]])
-                qimg = QImage(img.data, PHOTO[0], PHOTO[1], img.strides[0], QImage.Format_RGB888)
+                x0 = np.floor(px + self.width() / 2 - PHOTO[0] / 2)
+                y0 = np.floor(py + self.height() / 2 - PHOTO[1] / 2)
+                img = gpu.render(x0, y0, PHOTO[0], PHOTO[1], self.now(), self.map_rows())
+                qimg = QImage(img.data, PHOTO[0], PHOTO[1], img.strides[0], QImage.Format_RGBA8888)
+                qimg = qimg.convertToFormat(QImage.Format_RGB888)
                 with QPainter(qimg) as p:  # el avión, en el mismo lugar que en la ventana
-                    self.draw_plane(p, cx * cw, cy * ch)
+                    self.draw_plane(p, x0, y0)
                 folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fotos")
                 os.makedirs(folder, exist_ok=True)
                 path = os.path.join(folder, f"nube_{seed}_{int(time.time())}.png")
@@ -511,8 +504,6 @@ def run_window(noise, seed, density, speed, cols, fps):
                 self.toast = (f"foto guardada: fotos/{os.path.basename(path)}", time.monotonic() + 2.5)
 
         def closeEvent(self, e):
-            self.pool.shutdown(wait=False, cancel_futures=True)
-            procs.shutdown(wait=False, cancel_futures=True)
             print(f"seed={seed}")
             super().closeEvent(e)
 
@@ -527,7 +518,7 @@ def main():
     p.add_argument("--seed", type=int, default=None, help="semilla")
     p.add_argument("--density", type=float, default=0.55, help="cantidad de nubes 0.1-0.9 (def. 0.55)")
     p.add_argument("--speed", type=float, default=1.0, help="velocidad del viento")
-    p.add_argument("--fps", type=float, default=60.0)
+    p.add_argument("--fps", type=float, default=None, help="cuadros por segundo (def. los del monitor)")
     p.add_argument("--cols", type=int, default=180, help="letras a lo ancho de la foto (más = letra más chica)")
     args = p.parse_args()
 
@@ -535,8 +526,8 @@ def main():
     density = max(0.05, min(0.95, args.density))
     try:
         run_window(ValueNoise(seed), seed, density, args.speed, max(10, args.cols), args.fps)
-    except ImportError:
-        sys.exit("falta PySide6: pip install PySide6")
+    except ImportError as e:
+        sys.exit(f"falta {e.name}: .venv/bin/pip install -r requirements.txt")
 
 
 if __name__ == "__main__":
