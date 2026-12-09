@@ -20,6 +20,14 @@ Un cielo infinito de nubes hechas con letras ASCII, que recorres manejando un av
 
 En [Releases](../../releases) está `Asciifly-<versión>-windows.zip`: descomprímelo y abre `Asciifly.exe`, sin instalar nada más. Las fotos se guardan en la carpeta `fotos` junto al `.exe`. Windows puede avisar que es un programa de un editor desconocido (no está firmado): "Más información" → "Ejecutar de todas formas".
 
+Si en cambio dice que el **Control inteligente de aplicaciones** lo bloqueó, ese aviso no deja ejecutarlo. Juégalo con Python:
+
+1. Instala **Python 3.13** desde la Microsoft Store.
+2. En GitHub, "Code" → "Download ZIP", y descomprímelo.
+3. Abre la carpeta descomprimida, escribe `cmd` en la barra de direcciones del Explorador y presiona Enter.
+4. Solo la primera vez: `python -m pip install -r requirements.txt`
+5. Para jugar: `python nubes_ascii.py`
+
 ## Instalación desde el código
 
 Requiere Python 3.10 o más nuevo y una tarjeta gráfica con Vulkan (en Linux) o Metal / DirectX 12.
